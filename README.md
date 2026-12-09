@@ -13,7 +13,8 @@ reliable-trade/
 ├── CONTRIBUTING.md
 ├── CHANGELOG.md
 └── docs/
-    └── development-plan.md
+    ├── development-plan.md
+    └── reliable-trade-plan.md
 ```
 
 ## 快速开始
@@ -22,6 +23,7 @@ reliable-trade/
 
 ## 文档
 
+- [项目规划](docs/reliable-trade-plan.md)
 - [开发计划](docs/development-plan.md)
 - [贡献指南](CONTRIBUTING.md)
 - [更新日志](CHANGELOG.md)

@@ -1,4 +1,4 @@
-暂定项目名：TradeReliability Lab \| 计划版本：1.1 \| 2026-12-09
+项目名：reliable-trade \| 计划版本：1.1 \| 2026-12-09
 
 # 01 项目定位与边界
 
@@ -97,7 +97,7 @@ docs/architecture/、adr/、runbooks/、reports/ 技术文档
 
 # 09 首周任务清单
 
-□ 创建私有 Git 仓库，确定项目名称与 README 初稿（许可证已定为 MIT）。
+☑ 创建私有 Git 仓库（EthanChenLabs/reliable-trade），项目名定为 reliable-trade，许可证 MIT，README 初稿。
 
 □ 定义订单、支付、库存状态机，按第 04.1 节落实 tenant_id 设计，绘制 ER 图。
 
@@ -117,4 +117,4 @@ RabbitMQ Confirms：https://www.rabbitmq.com/docs/confirms
 MySQL：https://dev.mysql.com/doc/  
 SemVer：https://semver.org/
 
-项目名称、工期、灰度阈值为建议（许可证已确定为 MIT），尚未由项目维护者确认。当前文档为开发计划，并非已实现或已压测的系统；未创建公开仓库。
+工期、灰度阈值为建议（许可证已确定为 MIT），尚未由项目维护者确认。当前文档为开发计划，并非已实现或已压测的系统；未创建公开仓库。

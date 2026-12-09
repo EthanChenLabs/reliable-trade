@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢你对 trade-reliability 的关注！
+感谢你对 reliable-trade 的关注！
 
 ## 如何贡献
 
