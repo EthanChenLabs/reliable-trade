@@ -1,0 +1,44 @@
+COMPOSE := docker compose -f deploy/compose/docker-compose.yml
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -s -w -X main.version=$(VERSION)
+
+.PHONY: help build test vet fmt up down logs ps migrate-up migrate-down run-server run-worker
+
+help: ## 列出可用命令
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
+
+build: ## 编译 server / worker / migrate 到 bin/
+	@for c in server worker migrate; do go build -ldflags "$(LDFLAGS)" -o bin/$$c ./cmd/$$c || exit 1; done
+
+test: ## 运行单元测试
+	go test -race ./...
+
+vet: ## 静态检查
+	go vet ./...
+
+fmt: ## 格式化
+	gofmt -w cmd internal migrations
+
+up: ## Compose 一键启动全部服务（含迁移）
+	VERSION=$(VERSION) $(COMPOSE) up -d --build
+
+down: ## 停止服务（保留数据卷；加 -v 清空数据：make down ARGS=-v）
+	$(COMPOSE) down $(ARGS)
+
+logs: ## 查看 server / worker 日志
+	$(COMPOSE) logs -f server worker
+
+ps: ## 查看服务状态
+	$(COMPOSE) ps
+
+migrate-up: ## 在本机对 Compose 中的 MySQL 执行迁移
+	go run ./cmd/migrate up
+
+migrate-down: ## 回退 1 步迁移
+	go run ./cmd/migrate down 1
+
+run-server: ## 本机运行 server（依赖 make up 启动的中间件）
+	RT_LOG_FORMAT=text go run ./cmd/server
+
+run-worker: ## 本机运行 worker
+	RT_LOG_FORMAT=text go run ./cmd/worker

@@ -1,0 +1,89 @@
+package httpserver
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/logger"
+)
+
+// HeaderRequestID 是请求 ID 的 HTTP 头。
+const HeaderRequestID = "X-Request-ID"
+
+const ctxKeyRequestID = "request_id"
+
+var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// RequestID 复用上游传入的合法请求 ID，否则生成新的；写回响应头，
+// 并把带 request_id 的 logger 放入 request context。
+func RequestID(base *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.GetHeader(HeaderRequestID)
+		if !validRequestID.MatchString(id) {
+			id = newRequestID()
+		}
+		c.Set(ctxKeyRequestID, id)
+		c.Header(HeaderRequestID, id)
+		l := base.With("request_id", id)
+		c.Request = c.Request.WithContext(logger.WithContext(c.Request.Context(), l))
+		c.Next()
+	}
+}
+
+// GetRequestID 返回当前请求的 ID。
+func GetRequestID(c *gin.Context) string { return c.GetString(ctxKeyRequestID) }
+
+func newRequestID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// AccessLog 记录每个请求的结果。探针路径只在失败时记录，避免刷屏。
+func AccessLog(skipPaths ...string) gin.HandlerFunc {
+	skip := make(map[string]bool, len(skipPaths))
+	for _, p := range skipPaths {
+		skip[p] = true
+	}
+	return func(c *gin.Context) {
+		start := time.Now()
+		c.Next()
+		status := c.Writer.Status()
+		if skip[c.FullPath()] && status < http.StatusInternalServerError {
+			return
+		}
+		level := slog.LevelInfo
+		switch {
+		case status >= 500:
+			level = slog.LevelError
+		case status >= 400:
+			level = slog.LevelWarn
+		}
+		route := c.FullPath()
+		if route == "" {
+			route = "unmatched"
+		}
+		logger.FromContext(c.Request.Context()).Log(c.Request.Context(), level, "http request",
+			"method", c.Request.Method,
+			"route", route,
+			"status", status,
+			"latency_ms", time.Since(start).Milliseconds(),
+			"bytes", c.Writer.Size(),
+			"client_ip", c.ClientIP(),
+		)
+	}
+}
+
+// Recovery 捕获 panic，记录堆栈并返回 500（不向客户端暴露细节）。
+func Recovery() gin.HandlerFunc {
+	return gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, err any) {
+		logger.FromContext(c.Request.Context()).Error("panic recovered", "error", err, "route", c.FullPath())
+		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"code": "INTERNAL", "message": "internal error"})
+	})
+}

@@ -101,13 +101,13 @@ docs/architecture/、adr/、runbooks/、reports/ 技术文档
 
 ☑ 定义订单、支付、库存状态机，按第 04.1 节落实 tenant_id 设计，绘制 ER 图（见 docs/architecture/，租户决策见 ADR 0001）。
 
-□ 初始化 Gin 模块化目录、配置、日志、迁移与 Compose。
+☑ 初始化 Gin 模块化目录、配置、日志、迁移与 Compose（见 README 快速开始）。
 
 □ 完成下单事务、库存预扣、唯一幂等键与模拟支付回调。
 
 □ 编写集成测试与对账脚本；CI 执行 go test ./...。
 
-□ 记录 ADR：为什么单体、MySQL、RabbitMQ；创建 V0.2 里程碑。
+□ 记录 ADR：为什么单体、MySQL、RabbitMQ（已完成，见 [ADR 0002](adr/0002-modular-monolith-mysql-rabbitmq.md)）；创建 V0.2 里程碑（待办）。
 
 # 10 参考资料与决策说明
 

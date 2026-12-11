@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS payment_callbacks;
+DROP TABLE IF EXISTS refunds;
+DROP TABLE IF EXISTS payments;
