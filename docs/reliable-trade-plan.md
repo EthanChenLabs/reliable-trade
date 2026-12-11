@@ -105,7 +105,7 @@ docs/architecture/、adr/、runbooks/、reports/ 技术文档
 
 ☑ 完成下单事务、库存预扣、唯一幂等键与模拟支付回调（超时关闭任务与退款执行随后补上）。
 
-□ 编写集成测试与对账脚本；CI 执行 go test ./...。
+☑ 编写集成测试与对账脚本；CI 执行 go test ./...（对账见 [docs/architecture/reconciliation.md](architecture/reconciliation.md)）。
 
 □ 记录 ADR：为什么单体、MySQL、RabbitMQ（已完成，见 [ADR 0002](adr/0002-modular-monolith-mysql-rabbitmq.md)）；创建 V0.2 里程碑（待办）。
 

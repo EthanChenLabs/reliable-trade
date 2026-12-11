@@ -38,4 +38,4 @@ jobs:
       - name: test (unit + integration)
         run: go test -race ./...
       - name: build
-        run: for c in server worker migrate devtool; do go build -o /dev/null ./cmd/$c; done
+        run: for c in server worker migrate devtool reconcile; do go build -o /dev/null ./cmd/$c; done

@@ -163,6 +163,7 @@ func TestNoOversellUnderConcurrency(t *testing.T) {
 		t.Errorf("stock %+v", s)
 	}
 	f.assertStockInvariants(t, "SKU-A", stockQty)
+	f.assertReconciled(t)
 }
 
 func TestCancelReleasesStockAndIsIdempotent(t *testing.T) {
@@ -185,6 +186,7 @@ func TestCancelReleasesStockAndIsIdempotent(t *testing.T) {
 		t.Errorf("pay cancelled order: %d", r.Code)
 	}
 	f.assertStockInvariants(t, "SKU-A", 10)
+	f.assertReconciled(t)
 }
 
 func TestTenantIsolation(t *testing.T) {
