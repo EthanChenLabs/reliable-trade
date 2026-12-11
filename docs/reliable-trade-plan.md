@@ -99,7 +99,7 @@ docs/architecture/、adr/、runbooks/、reports/ 技术文档
 
 ☑ 创建私有 Git 仓库（EthanChenLabs/reliable-trade），项目名定为 reliable-trade，许可证 MIT，README 初稿。
 
-□ 定义订单、支付、库存状态机，按第 04.1 节落实 tenant_id 设计，绘制 ER 图。
+☑ 定义订单、支付、库存状态机，按第 04.1 节落实 tenant_id 设计，绘制 ER 图（见 docs/architecture/，租户决策见 ADR 0001）。
 
 □ 初始化 Gin 模块化目录、配置、日志、迁移与 Compose。
 
