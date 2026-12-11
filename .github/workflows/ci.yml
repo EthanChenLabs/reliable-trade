@@ -11,16 +11,31 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: reliable_trade
+          MYSQL_USER: rt
+          MYSQL_PASSWORD: rt
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot --silent"
+          --health-interval=5s --health-timeout=3s --health-retries=30
+    env:
+      # 集成测试（tests/integration）使用；未设置时自动跳过
+      RT_TEST_MYSQL_DSN: "rt:rt@tcp(127.0.0.1:3306)/reliable_trade?parseTime=true&loc=UTC"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: gofmt
-        run: test -z "$(gofmt -l cmd internal migrations)" || (gofmt -l cmd internal migrations; exit 1)
+        run: test -z "$(gofmt -l cmd internal migrations tests)" || (gofmt -l cmd internal migrations tests; exit 1)
       - name: vet
         run: go vet ./...
-      - name: test
+      - name: test (unit + integration)
         run: go test -race ./...
       - name: build
-        run: for c in server worker migrate; do go build -o /dev/null ./cmd/$c; done
+        run: for c in server worker migrate devtool; do go build -o /dev/null ./cmd/$c; done

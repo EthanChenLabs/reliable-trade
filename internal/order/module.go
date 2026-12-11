@@ -1,28 +1,99 @@
 // Package order 是 order 业务模块。
 //
-// 订单：创建（同事务预占库存）、取消、查询、超时关闭；状态机见 docs/architecture/state-machines.md 第 2 节。
-//
-// 当前为骨架：只注册路由分组，业务实现见计划 §09 第 4 项。
+// 订单：创建（同事务预占库存）、取消、查询；状态机见 docs/architecture/state-machines.md 第 2 节。
+// 超时关闭由 worker 定时任务负责（后续实现）。
 package order
 
 import (
+	"fmt"
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/EthanChenLabs/reliable-trade/internal/app"
+	"github.com/EthanChenLabs/reliable-trade/internal/inventory"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/auth"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/httpserver"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/idempotency"
 )
 
 // Module 实现 app.Module。
 type Module struct {
 	deps *app.Deps
+	svc  *Service
 }
 
 // New 创建模块。
-func New(deps *app.Deps) *Module { return &Module{deps: deps} }
+func New(deps *app.Deps, inv *inventory.Service) *Module {
+	return &Module{deps: deps, svc: NewService(inv, deps.Config.Order.PayTimeout)}
+}
 
 // Name 返回模块名。
 func (m *Module) Name() string { return "order" }
 
-// RegisterRoutes 注册本模块路由（尚未实现）。
+// Service 返回供其他模块使用的服务。
+func (m *Module) Service() *Service { return m.svc }
+
+// RegisterRoutes 注册本模块路由。
 func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
-	_ = rg.Group("/orders")
+	g := rg.Group("/orders", m.deps.Auth.Middleware())
+	g.POST("", m.create)
+	g.GET("/:order_no", m.get)
+	g.POST("/:order_no/cancel", m.cancel)
+}
+
+type createRequest struct {
+	Items []LineInput `json:"items"`
+}
+
+// MetaFrom 构造当前登录用户发起的迁移审计信息。
+func MetaFrom(c *gin.Context) (uint64, Meta) {
+	uid, _ := auth.UserID(c.Request.Context())
+	return uid, Meta{Operator: fmt.Sprintf("user:%d", uid), RequestID: httpserver.GetRequestID(c)}
+}
+
+func (m *Module) create(c *gin.Context) {
+	key, err := idempotency.Key(c)
+	if err != nil {
+		httpserver.WriteError(c, err)
+		return
+	}
+	var req createRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpserver.WriteError(c, httpserver.NewError(http.StatusBadRequest, "INVALID_ARGUMENT", "invalid JSON body"))
+		return
+	}
+	uid, meta := MetaFrom(c)
+	v, replayed, err := m.svc.Create(c.Request.Context(), m.deps.DB,
+		CreateInput{UserID: uid, IdempotencyKey: key, Lines: req.Items, Meta: meta})
+	if err != nil {
+		httpserver.WriteError(c, err)
+		return
+	}
+	if replayed {
+		c.Header(idempotency.ReplayedHeader, "true")
+		c.JSON(http.StatusOK, v)
+		return
+	}
+	c.JSON(http.StatusCreated, v)
+}
+
+func (m *Module) get(c *gin.Context) {
+	uid, _ := MetaFrom(c)
+	v, err := m.svc.Get(c.Request.Context(), m.deps.DB, uid, c.Param("order_no"))
+	if err != nil {
+		httpserver.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, v)
+}
+
+func (m *Module) cancel(c *gin.Context) {
+	uid, meta := MetaFrom(c)
+	v, err := m.svc.Cancel(c.Request.Context(), m.deps.DB, uid, c.Param("order_no"), meta)
+	if err != nil {
+		httpserver.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, v)
 }

@@ -11,14 +11,16 @@ reliable-trade/
 ├── cmd/
 │   ├── server/        # HTTP API 入口（Gin）
 │   ├── worker/        # 后台任务入口（超时关闭、对账、MQ 消费）
-│   └── migrate/       # 数据库迁移（迁移文件内嵌在二进制中）
+│   ├── migrate/       # 数据库迁移（迁移文件内嵌在二进制中）
+│   └── devtool/       # 本地联调：造数据、签发 JWT、模拟支付渠道回调
 ├── internal/
 │   ├── app/           # 依赖装配、模块接口
 │   ├── user/ order/ payment/ inventory/   # 业务模块
-│   └── platform/      # config、logger、database、cache、mq、httpserver、health、tenant、migrator
+│   └── platform/      # config、logger、database、cache、mq、httpserver、health、tenant、auth、idempotency、migrator
 ├── migrations/        # golang-migrate SQL 迁移（MySQL 8.4，tenant_id 共享表）
 ├── configs/           # 示例配置
 ├── deploy/compose/    # 本地 Docker Compose
+├── tests/integration/ # 集成测试（真实 MySQL；设置 RT_TEST_MYSQL_DSN 后运行）
 └── docs/              # 规划、架构（状态机、ER 图）、ADR
 ```
 
@@ -43,13 +45,42 @@ make down                     # 停止（make down ARGS=-v 同时清空数据卷
 make up && docker compose -f deploy/compose/docker-compose.yml stop server worker
 make run-server               # 默认配置即连接 127.0.0.1 上的 MySQL / Redis / RabbitMQ
 make test                     # 单元测试
+make test-integration         # 集成测试（下单、幂等、防超卖、重复回调、取消与支付竞争）
 ```
 
 配置优先级：默认值 → 配置文件（`-config` 或 `RT_CONFIG`，示例见 [configs/config.example.yaml](configs/config.example.yaml)）→ 环境变量（`RT_MYSQL_DSN`、`RT_LOG_LEVEL` 等）。Compose 中的账号密码仅用于本地开发，可在 `deploy/compose/.env` 覆盖。
 
 迁移命令：`go run ./cmd/migrate up | down N | version | force V`。
 
-> 当前处于 V0.1a：骨架、配置、日志、迁移与 Compose 已就绪，业务接口尚未实现（见[项目规划 §09](docs/reliable-trade-plan.md)）。
+## 下单与支付（V0.1a）
+
+登录接口尚未实现，联调时用 `devtool` 造数据并签发 JWT（租户只来自令牌的 `tid`，见 ADR 0001）：
+
+```bash
+go run ./cmd/devtool seed                         # 租户 demo、用户、SKU-001..003 各 100 件；打印 tenant_id / user_id
+TOKEN=$(go run ./cmd/devtool token -tenant 1 -user 1)
+
+# 下单（Idempotency-Key 必填；同键同请求重放返回 200 + Idempotent-Replayed: true，同键不同请求返回 422）
+curl -s localhost:8080/api/v1/orders -H "Authorization: Bearer $TOKEN" \
+  -H 'Idempotency-Key: demo-order-0001' -d '{"items":[{"sku":"SKU-003","quantity":2}]}'
+
+curl -s localhost:8080/api/v1/orders/<order_no> -H "Authorization: Bearer $TOKEN"              # 查询
+curl -s -X POST localhost:8080/api/v1/orders/<order_no>/payments -H "Authorization: Bearer $TOKEN"  # 发起支付
+curl -s -X POST localhost:8080/api/v1/orders/<order_no>/cancel -H "Authorization: Bearer $TOKEN"    # 取消
+curl -s localhost:8080/api/v1/inventories/SKU-003 -H "Authorization: Bearer $TOKEN"            # 库存
+
+# 模拟渠道回调（HMAC 签名），-repeat 演示重复投递：只有第一次 APPLIED，其余 DUPLICATE
+go run ./cmd/devtool mockpay -payment <payment_no> -amount 3980 -repeat 3
+```
+
+| 接口 | 说明 |
+|---|---|
+| `POST /api/v1/orders` | 同事务：插入订单与明细、条件更新预扣库存、写预占与状态日志；任一 SKU 不足整单回滚（409 `INSUFFICIENT_STOCK`） |
+| `POST /api/v1/orders/{no}/cancel` | `PENDING_PAYMENT → CANCELLED`，同事务释放库存、关闭待支付的支付单；重复取消幂等 |
+| `POST /api/v1/orders/{no}/payments` | 锁订单后发起支付；已有 `PENDING` 支付单则返回它；过了支付截止时间返回 409 `ORDER_EXPIRED` |
+| `POST /api/v1/payments/callbacks/mock` | 渠道回调，无 JWT，校验 `X-Mock-Signature`；去重记录与状态迁移同事务；取消后到达的成功回调自动创建退款单 |
+
+> 当前处于 V0.1a：下单、库存预扣、幂等键、模拟支付回调已实现；超时关闭任务、退款执行、登录接口与对账脚本待实现（见[项目规划 §09](docs/reliable-trade-plan.md)）。
 
 ## 文档
 

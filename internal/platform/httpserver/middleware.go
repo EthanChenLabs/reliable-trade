@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
@@ -31,13 +32,22 @@ func RequestID(base *slog.Logger) gin.HandlerFunc {
 		c.Set(ctxKeyRequestID, id)
 		c.Header(HeaderRequestID, id)
 		l := base.With("request_id", id)
-		c.Request = c.Request.WithContext(logger.WithContext(c.Request.Context(), l))
+		ctx := logger.WithContext(c.Request.Context(), l)
+		c.Request = c.Request.WithContext(context.WithValue(ctx, requestIDKey{}, id))
 		c.Next()
 	}
 }
 
 // GetRequestID 返回当前请求的 ID。
 func GetRequestID(c *gin.Context) string { return c.GetString(ctxKeyRequestID) }
+
+type requestIDKey struct{}
+
+// RequestIDFromContext 从 request context 读取请求 ID（业务层写审计日志用），没有则返回空串。
+func RequestIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
 
 func newRequestID() string {
 	var b [16]byte

@@ -16,6 +16,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/auth"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/cache"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/config"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/database"
@@ -30,6 +31,8 @@ type Deps struct {
 	DB     *gorm.DB
 	Redis  *redis.Client
 	MQ     *mq.Conn
+	// Auth 校验 JWT 并把租户、用户写入 context；需要登录的路由挂 Auth.Middleware()。
+	Auth *auth.Verifier
 }
 
 // Module 是一个业务模块。
@@ -43,7 +46,11 @@ type Module interface {
 // Open 建立 MySQL、Redis、RabbitMQ 连接。任一失败则关闭已打开的连接并返回错误。
 // 返回的 close 函数按打开的逆序关闭连接。
 func Open(ctx context.Context, cfg config.Config, log *slog.Logger) (*Deps, func() error, error) {
-	d := &Deps{Config: cfg, Log: log}
+	verifier, err := auth.NewHS256(cfg.Auth.JWTSecret)
+	if err != nil {
+		return nil, nil, err
+	}
+	d := &Deps{Config: cfg, Log: log, Auth: verifier}
 	var closers []func() error
 	closeAll := func() error {
 		var errs []error
