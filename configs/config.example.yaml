@@ -1,0 +1,36 @@
+# reliable-trade 示例配置。复制为 configs/config.yaml 后按需修改，通过 -config 或 RT_CONFIG 指定。
+# 所有字段都可被同名环境变量覆盖（RT_<段>_<字段>，如 RT_MYSQL_DSN、RT_LOG_LEVEL）。
+# 不要在配置文件中写真实密码；密钥类配置请用环境变量注入。
+
+app:
+  name: reliable-trade
+  env: local               # local / dev / test / prod
+  shutdown_timeout: 20s    # SIGTERM 后等待在途请求的最长时间
+  drain_delay: 0s          # SIGTERM 后先让 /readyz 返回 503 的时间；K8s 中建议 5s
+
+http:
+  addr: ":8080"
+  read_header_timeout: 5s
+  read_timeout: 15s
+  write_timeout: 15s
+  idle_timeout: 60s
+
+log:
+  level: info              # debug / info / warn / error
+  format: json             # json / text
+
+mysql:
+  # 本地开发账号，仅用于 deploy/compose；时间统一 UTC
+  dsn: "rt:rt@tcp(127.0.0.1:3306)/reliable_trade?parseTime=true&loc=UTC&charset=utf8mb4&collation=utf8mb4_0900_ai_ci"
+  max_open_conns: 20
+  max_idle_conns: 10
+  conn_max_lifetime: 30m
+  conn_max_idle_time: 5m
+  slow_threshold: 200ms
+
+redis:
+  addr: "127.0.0.1:6379"
+  db: 0
+
+rabbitmq:
+  url: "amqp://rt:rt@127.0.0.1:5672/"

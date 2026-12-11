@@ -13,3 +13,4 @@
 | 编号 | 标题 | 状态 | 日期 |
 |---|---|---|---|
 | [0001](0001-shared-table-multi-tenancy.md) | 多租户采用共享库共享表 + tenant_id | 已接受 | 2026-12-11 |
+| [0002](0002-modular-monolith-mysql-rabbitmq.md) | 第一阶段采用模块化单体 + MySQL + RabbitMQ | 已接受 | 2026-12-11 |

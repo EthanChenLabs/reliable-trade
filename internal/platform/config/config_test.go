@@ -1,0 +1,63 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestDefaultIsValid(t *testing.T) {
+	if err := Default().Validate(); err != nil {
+		t.Fatalf("default config invalid: %v", err)
+	}
+}
+
+func TestLoadPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	yml := "http:\n  addr: \":9000\"\nlog:\n  level: debug\nmysql:\n  max_open_conns: 5\n"
+	if err := os.WriteFile(path, []byte(yml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RT_LOG_LEVEL", "warn")
+	t.Setenv("RT_APP_SHUTDOWN_TIMEOUT", "3s")
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.HTTP.Addr != ":9000" {
+		t.Errorf("file should override default: addr=%q", cfg.HTTP.Addr)
+	}
+	if cfg.Log.Level != "warn" {
+		t.Errorf("env should override file: level=%q", cfg.Log.Level)
+	}
+	if cfg.MySQL.MaxOpenConns != 5 {
+		t.Errorf("max_open_conns=%d", cfg.MySQL.MaxOpenConns)
+	}
+	if cfg.App.ShutdownTimeout != 3*time.Second {
+		t.Errorf("shutdown_timeout=%v", cfg.App.ShutdownTimeout)
+	}
+	if cfg.MySQL.MaxIdleConns != Default().MySQL.MaxIdleConns {
+		t.Errorf("unset fields should keep defaults")
+	}
+}
+
+func TestApplyEnvRejectsBadValues(t *testing.T) {
+	cfg := Default()
+	env := map[string]string{"RT_MYSQL_MAX_OPEN_CONNS": "lots", "RT_HTTP_READ_TIMEOUT": "soon"}
+	err := applyEnv(&cfg, func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	if err == nil {
+		t.Fatal("expected error for invalid env values")
+	}
+}
+
+func TestValidate(t *testing.T) {
+	cfg := Default()
+	cfg.Log.Format = "xml"
+	cfg.MySQL.DSN = ""
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected validation error")
+	}
+}

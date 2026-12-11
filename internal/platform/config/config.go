@@ -1,0 +1,202 @@
+// Package config 加载应用配置。
+//
+// 优先级（后者覆盖前者）：代码默认值 → YAML 配置文件 → 环境变量。
+// 配置文件路径由 -config 参数或 RT_CONFIG 环境变量指定，均未指定时只使用默认值与环境变量。
+// 密钥类配置（数据库密码、JWT 密钥等）应只通过环境变量注入，不写入仓库中的配置文件。
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Config 是应用的全部配置。
+type Config struct {
+	App      AppConfig      `yaml:"app"`
+	HTTP     HTTPConfig     `yaml:"http"`
+	Log      LogConfig      `yaml:"log"`
+	MySQL    MySQLConfig    `yaml:"mysql"`
+	Redis    RedisConfig    `yaml:"redis"`
+	RabbitMQ RabbitMQConfig `yaml:"rabbitmq"`
+}
+
+type AppConfig struct {
+	Name string `yaml:"name"`
+	Env  string `yaml:"env"` // local / dev / test / prod
+	// ShutdownTimeout 是收到 SIGTERM 后等待在途请求完成的最长时间。
+	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
+	// DrainDelay 是收到 SIGTERM 后、关闭监听前的等待时间：期间 /readyz 返回 503，
+	// 让负载均衡 / K8s Endpoints 先摘除本实例。本地默认 0，K8s 中建议 5s 左右。
+	DrainDelay time.Duration `yaml:"drain_delay"`
+}
+
+type HTTPConfig struct {
+	Addr              string        `yaml:"addr"`
+	ReadHeaderTimeout time.Duration `yaml:"read_header_timeout"`
+	ReadTimeout       time.Duration `yaml:"read_timeout"`
+	WriteTimeout      time.Duration `yaml:"write_timeout"`
+	IdleTimeout       time.Duration `yaml:"idle_timeout"`
+}
+
+type LogConfig struct {
+	Level  string `yaml:"level"`  // debug / info / warn / error
+	Format string `yaml:"format"` // json / text
+}
+
+type MySQLConfig struct {
+	DSN             string        `yaml:"dsn"`
+	MaxOpenConns    int           `yaml:"max_open_conns"`
+	MaxIdleConns    int           `yaml:"max_idle_conns"`
+	ConnMaxLifetime time.Duration `yaml:"conn_max_lifetime"`
+	ConnMaxIdleTime time.Duration `yaml:"conn_max_idle_time"`
+	SlowThreshold   time.Duration `yaml:"slow_threshold"`
+}
+
+type RedisConfig struct {
+	Addr     string `yaml:"addr"`
+	Password string `yaml:"password"`
+	DB       int    `yaml:"db"`
+}
+
+type RabbitMQConfig struct {
+	URL string `yaml:"url"`
+}
+
+// Default 返回本地开发可直接使用的默认配置（与 deploy/compose 对应）。
+func Default() Config {
+	return Config{
+		App: AppConfig{Name: "reliable-trade", Env: "local", ShutdownTimeout: 20 * time.Second},
+		HTTP: HTTPConfig{
+			Addr:              ":8080",
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      15 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		},
+		Log: LogConfig{Level: "info", Format: "json"},
+		MySQL: MySQLConfig{
+			DSN:             "rt:rt@tcp(127.0.0.1:3306)/reliable_trade?parseTime=true&loc=UTC&charset=utf8mb4&collation=utf8mb4_0900_ai_ci",
+			MaxOpenConns:    20,
+			MaxIdleConns:    10,
+			ConnMaxLifetime: 30 * time.Minute,
+			ConnMaxIdleTime: 5 * time.Minute,
+			SlowThreshold:   200 * time.Millisecond,
+		},
+		Redis:    RedisConfig{Addr: "127.0.0.1:6379"},
+		RabbitMQ: RabbitMQConfig{URL: "amqp://rt:rt@127.0.0.1:5672/"},
+	}
+}
+
+// Load 依次应用默认值、配置文件（path 为空则跳过）与环境变量，并校验结果。
+func Load(path string) (Config, error) {
+	cfg := Default()
+	if path == "" {
+		path = os.Getenv("RT_CONFIG")
+	}
+	if path != "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return Config{}, fmt.Errorf("read config file: %w", err)
+		}
+		if err := yaml.Unmarshal(b, &cfg); err != nil {
+			return Config{}, fmt.Errorf("parse config file %s: %w", path, err)
+		}
+	}
+	if err := applyEnv(&cfg, os.LookupEnv); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// Validate 检查配置是否可用。
+func (c Config) Validate() error {
+	var errs []error
+	if c.HTTP.Addr == "" {
+		errs = append(errs, errors.New("http.addr is required"))
+	}
+	if c.MySQL.DSN == "" {
+		errs = append(errs, errors.New("mysql.dsn is required"))
+	}
+	switch strings.ToLower(c.Log.Format) {
+	case "json", "text":
+	default:
+		errs = append(errs, fmt.Errorf("log.format must be json or text, got %q", c.Log.Format))
+	}
+	if c.App.DrainDelay < 0 {
+		errs = append(errs, errors.New("app.drain_delay must not be negative"))
+	}
+	if c.App.ShutdownTimeout <= 0 {
+		errs = append(errs, errors.New("app.shutdown_timeout must be positive"))
+	}
+	return errors.Join(errs...)
+}
+
+type lookupFunc func(string) (string, bool)
+
+// applyEnv 用 RT_ 前缀的环境变量覆盖配置。显式列出每一项，便于 grep 和审计。
+func applyEnv(c *Config, lookup lookupFunc) error {
+	var errs []error
+	str := func(key string, dst *string) {
+		if v, ok := lookup(key); ok {
+			*dst = v
+		}
+	}
+	num := func(key string, dst *int) {
+		if v, ok := lookup(key); ok {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", key, err))
+				return
+			}
+			*dst = n
+		}
+	}
+	dur := func(key string, dst *time.Duration) {
+		if v, ok := lookup(key); ok {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", key, err))
+				return
+			}
+			*dst = d
+		}
+	}
+
+	str("RT_APP_NAME", &c.App.Name)
+	str("RT_APP_ENV", &c.App.Env)
+	dur("RT_APP_SHUTDOWN_TIMEOUT", &c.App.ShutdownTimeout)
+	dur("RT_APP_DRAIN_DELAY", &c.App.DrainDelay)
+
+	str("RT_HTTP_ADDR", &c.HTTP.Addr)
+	dur("RT_HTTP_READ_HEADER_TIMEOUT", &c.HTTP.ReadHeaderTimeout)
+	dur("RT_HTTP_READ_TIMEOUT", &c.HTTP.ReadTimeout)
+	dur("RT_HTTP_WRITE_TIMEOUT", &c.HTTP.WriteTimeout)
+	dur("RT_HTTP_IDLE_TIMEOUT", &c.HTTP.IdleTimeout)
+
+	str("RT_LOG_LEVEL", &c.Log.Level)
+	str("RT_LOG_FORMAT", &c.Log.Format)
+
+	str("RT_MYSQL_DSN", &c.MySQL.DSN)
+	num("RT_MYSQL_MAX_OPEN_CONNS", &c.MySQL.MaxOpenConns)
+	num("RT_MYSQL_MAX_IDLE_CONNS", &c.MySQL.MaxIdleConns)
+	dur("RT_MYSQL_CONN_MAX_LIFETIME", &c.MySQL.ConnMaxLifetime)
+	dur("RT_MYSQL_CONN_MAX_IDLE_TIME", &c.MySQL.ConnMaxIdleTime)
+	dur("RT_MYSQL_SLOW_THRESHOLD", &c.MySQL.SlowThreshold)
+
+	str("RT_REDIS_ADDR", &c.Redis.Addr)
+	str("RT_REDIS_PASSWORD", &c.Redis.Password)
+	num("RT_REDIS_DB", &c.Redis.DB)
+
+	str("RT_RABBITMQ_URL", &c.RabbitMQ.URL)
+
+	return errors.Join(errs...)
+}

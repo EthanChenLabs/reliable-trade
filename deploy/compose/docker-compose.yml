@@ -1,0 +1,100 @@
+# 本地一键启动：MySQL 8.4 + Redis + RabbitMQ + 迁移 + server + worker
+#   docker compose -f deploy/compose/docker-compose.yml up -d --build
+# 账号密码仅用于本地开发，可在同目录 .env 中覆盖（.env 已被 .gitignore 忽略）。
+name: reliable-trade
+
+x-app-env: &app-env
+  RT_APP_ENV: local
+  RT_LOG_FORMAT: json
+  RT_LOG_LEVEL: ${RT_LOG_LEVEL:-info}
+  RT_MYSQL_DSN: "${MYSQL_USER:-rt}:${MYSQL_PASSWORD:-rt}@tcp(mysql:3306)/${MYSQL_DATABASE:-reliable_trade}?parseTime=true&loc=UTC&charset=utf8mb4&collation=utf8mb4_0900_ai_ci"
+  RT_REDIS_ADDR: redis:6379
+  RT_RABBITMQ_URL: "amqp://${RABBITMQ_USER:-rt}:${RABBITMQ_PASSWORD:-rt}@rabbitmq:5672/"
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-reliable_trade}
+      MYSQL_USER: ${MYSQL_USER:-rt}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-rt}
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+      - --transaction-isolation=READ-COMMITTED
+    ports: ["${MYSQL_PORT:-3306}:3306"]
+    volumes: [mysql-data:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["${REDIS_PORT:-6379}:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-rt}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rt}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_UI_PORT:-15672}:15672"   # 管理界面
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  migrate:
+    build: { context: ../.., args: { VERSION: "${VERSION:-dev}" } }
+    image: reliable-trade:${VERSION:-dev}
+    entrypoint: ["/app/migrate"]
+    command: ["up"]
+    environment: *app-env
+    depends_on:
+      mysql: { condition: service_healthy }
+    restart: "no"
+
+  server:
+    image: reliable-trade:${VERSION:-dev}
+    entrypoint: ["/app/server"]
+    environment: *app-env
+    ports: ["${HTTP_PORT:-8080}:8080"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  worker:
+    image: reliable-trade:${VERSION:-dev}
+    entrypoint: ["/app/worker"]
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  redis-data:
+  rabbitmq-data:

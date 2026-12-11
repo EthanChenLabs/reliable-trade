@@ -1,0 +1,111 @@
+// Package health 提供存活（liveness）与就绪（readiness）检查。
+//
+//   - GET /healthz：进程存活即 200，不检查依赖（避免依赖抖动导致 Pod 被反复重启）。
+//   - GET /readyz：依赖全部可用且未进入停机流程才 200，否则 503，供 readiness 探针与网关摘流。
+package health
+
+import (
+	"context"
+	"net/http"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+// CheckFunc 检查一个依赖，返回 nil 表示可用。
+type CheckFunc func(ctx context.Context) error
+
+// Checker 汇总多个依赖检查。
+type Checker struct {
+	timeout  time.Duration
+	mu       sync.RWMutex
+	checks   map[string]CheckFunc
+	draining atomic.Bool
+}
+
+// New 创建 Checker，timeout 为单次 readiness 检查的总超时。
+func New(timeout time.Duration) *Checker {
+	return &Checker{timeout: timeout, checks: map[string]CheckFunc{}}
+}
+
+// Add 注册一个依赖检查。
+func (c *Checker) Add(name string, fn CheckFunc) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.checks[name] = fn
+}
+
+// SetDraining 标记进入停机流程：此后 readiness 返回 503，让流量先摘除再关闭服务。
+func (c *Checker) SetDraining() { c.draining.Store(true) }
+
+// Result 是 readiness 的响应体。
+type Result struct {
+	Status string            `json:"status"`
+	Checks map[string]string `json:"checks,omitempty"`
+}
+
+// Check 并发执行所有检查。
+func (c *Checker) Check(ctx context.Context) (Result, bool) {
+	if c.draining.Load() {
+		return Result{Status: "draining"}, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
+	c.mu.RLock()
+	names := make([]string, 0, len(c.checks))
+	for n := range c.checks {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	fns := make([]CheckFunc, len(names))
+	for i, n := range names {
+		fns[i] = c.checks[n]
+	}
+	c.mu.RUnlock()
+
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	for i := range names {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs[i] = fns[i](ctx)
+		}(i)
+	}
+	wg.Wait()
+
+	res := Result{Status: "ok", Checks: make(map[string]string, len(names))}
+	ok := true
+	for i, n := range names {
+		if errs[i] != nil {
+			ok = false
+			// 只返回失败状态，不回显错误详情（可能包含地址等内部信息）；详情写日志。
+			res.Checks[n] = "fail"
+		} else {
+			res.Checks[n] = "ok"
+		}
+	}
+	if !ok {
+		res.Status = "unavailable"
+	}
+	return res, ok
+}
+
+// Register 在路由上挂载 /healthz 与 /readyz。
+func (c *Checker) Register(r gin.IRoutes) {
+	r.GET("/healthz", func(ctx *gin.Context) {
+		ctx.JSON(http.StatusOK, Result{Status: "ok"})
+	})
+	r.GET("/readyz", func(ctx *gin.Context) {
+		res, ok := c.Check(ctx.Request.Context())
+		code := http.StatusOK
+		if !ok {
+			code = http.StatusServiceUnavailable
+		}
+		ctx.JSON(code, res)
+	})
+}
