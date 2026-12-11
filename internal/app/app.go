@@ -75,7 +75,7 @@ func Open(ctx context.Context, cfg config.Config, log *slog.Logger) (*Deps, func
 	d.Redis = rdb
 	closers = append(closers, rdb.Close)
 
-	conn, err := mq.Dial(cfg.RabbitMQ)
+	conn, err := mq.Dial(cfg.RabbitMQ, log)
 	if err != nil {
 		_ = closeAll()
 		return nil, nil, err

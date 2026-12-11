@@ -23,9 +23,20 @@ jobs:
         options: >-
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot --silent"
           --health-interval=5s --health-timeout=3s --health-retries=30
+      rabbitmq:
+        image: rabbitmq:4.1-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: rt
+          RABBITMQ_DEFAULT_PASS: rt
+        ports: ["5672:5672"]
+        options: >-
+          --health-cmd="rabbitmq-diagnostics -q ping"
+          --health-interval=5s --health-timeout=5s --health-retries=30
     env:
       # 集成测试（tests/integration）使用；未设置时自动跳过
       RT_TEST_MYSQL_DSN: "rt:rt@tcp(127.0.0.1:3306)/reliable_trade?parseTime=true&loc=UTC"
+      # RabbitMQ 断线重连测试（internal/platform/mq）使用；未设置时自动跳过
+      RT_TEST_RABBITMQ_URL: "amqp://rt:rt@127.0.0.1:5672/"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

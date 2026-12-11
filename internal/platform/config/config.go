@@ -69,6 +69,9 @@ type RedisConfig struct {
 
 type RabbitMQConfig struct {
 	URL string `yaml:"url"`
+	// ReconnectMin / ReconnectMax 是断线重连的指数退避下限与上限（带抖动）。
+	ReconnectMin time.Duration `yaml:"reconnect_min"`
+	ReconnectMax time.Duration `yaml:"reconnect_max"`
 }
 
 type AuthConfig struct {
@@ -113,7 +116,7 @@ func Default() Config {
 			SlowThreshold:   200 * time.Millisecond,
 		},
 		Redis:    RedisConfig{Addr: "127.0.0.1:6379"},
-		RabbitMQ: RabbitMQConfig{URL: "amqp://rt:rt@127.0.0.1:5672/"},
+		RabbitMQ: RabbitMQConfig{URL: "amqp://rt:rt@127.0.0.1:5672/", ReconnectMin: 500 * time.Millisecond, ReconnectMax: 30 * time.Second},
 		Auth:     AuthConfig{JWTSecret: DevJWTSecret},
 		Order:    OrderConfig{PayTimeout: 15 * time.Minute},
 		Payment:  PaymentConfig{MockSecret: DevMockSecret},
@@ -178,6 +181,9 @@ func (c Config) Validate() error {
 			errs = append(errs, errors.New("payment.mock_secret must not use the local default in prod"))
 		}
 	}
+	if c.RabbitMQ.ReconnectMin <= 0 || c.RabbitMQ.ReconnectMax < c.RabbitMQ.ReconnectMin {
+		errs = append(errs, errors.New("rabbitmq.reconnect_min must be positive and not greater than rabbitmq.reconnect_max"))
+	}
 	if c.Order.PayTimeout <= 0 {
 		errs = append(errs, errors.New("order.pay_timeout must be positive"))
 	}
@@ -241,6 +247,8 @@ func applyEnv(c *Config, lookup lookupFunc) error {
 	num("RT_REDIS_DB", &c.Redis.DB)
 
 	str("RT_RABBITMQ_URL", &c.RabbitMQ.URL)
+	dur("RT_RABBITMQ_RECONNECT_MIN", &c.RabbitMQ.ReconnectMin)
+	dur("RT_RABBITMQ_RECONNECT_MAX", &c.RabbitMQ.ReconnectMax)
 
 	str("RT_AUTH_JWT_SECRET", &c.Auth.JWTSecret)
 	dur("RT_ORDER_PAY_TIMEOUT", &c.Order.PayTimeout)
