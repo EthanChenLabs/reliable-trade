@@ -14,7 +14,9 @@ reliable-trade/
 ├── CHANGELOG.md
 └── docs/
     ├── development-plan.md
-    └── reliable-trade-plan.md
+    ├── reliable-trade-plan.md
+    ├── architecture/         # 状态机、数据模型（ER 图）
+    └── adr/                  # 架构决策记录
 ```
 
 ## 快速开始
@@ -25,6 +27,9 @@ reliable-trade/
 
 - [项目规划](docs/reliable-trade-plan.md)
 - [开发计划](docs/development-plan.md)
+- [核心状态机](docs/architecture/state-machines.md)
+- [数据模型与 ER 图](docs/architecture/data-model.md)
+- [架构决策记录](docs/adr/README.md)
 - [贡献指南](CONTRIBUTING.md)
 - [更新日志](CHANGELOG.md)
 
