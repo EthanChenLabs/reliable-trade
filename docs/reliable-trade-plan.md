@@ -107,7 +107,7 @@ docs/architecture/、adr/、runbooks/、reports/ 技术文档
 
 ☑ 编写集成测试与对账脚本；CI 执行 go test ./...（对账见 [docs/architecture/reconciliation.md](architecture/reconciliation.md)）。
 
-□ 记录 ADR：为什么单体、MySQL、RabbitMQ（已完成，见 [ADR 0002](adr/0002-modular-monolith-mysql-rabbitmq.md)）；创建 V0.2 里程碑（待办）。
+☑ 记录 ADR：为什么单体、MySQL、RabbitMQ（见 [ADR 0002](adr/0002-modular-monolith-mysql-rabbitmq.md)）；创建 V0.2 里程碑（见 [GitHub Milestone V0.2](https://github.com/EthanChenLabs/reliable-trade/milestone/1)，含超时关闭、退款执行、登录等 V0.1 遗留项）。
 
 # 10 参考资料与决策说明
 
