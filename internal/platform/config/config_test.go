@@ -61,3 +61,20 @@ func TestValidate(t *testing.T) {
 		t.Fatal("expected validation error")
 	}
 }
+
+func TestValidateRejectsDevSecretsInProd(t *testing.T) {
+	cfg := Default()
+	cfg.App.Env = "prod"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("prod with default secrets should be rejected")
+	}
+	cfg.Auth.JWTSecret = "0123456789abcdef0123456789abcdef-prod"
+	cfg.Payment.MockSecret = "fedcba9876543210fedcba9876543210-prod"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("prod with real secrets: %v", err)
+	}
+	cfg.Auth.JWTSecret = "short"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("short jwt secret should be rejected")
+	}
+}

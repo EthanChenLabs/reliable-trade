@@ -63,7 +63,11 @@ func run() error {
 	engine := httpserver.NewEngine(cfg.App.Env, log)
 	checker.Register(engine)
 	api := engine.Group("/api/v1")
-	modules := []app.Module{user.New(deps), inventory.New(deps), order.New(deps), payment.New(deps)}
+	inv := inventory.New(deps)
+	ord := order.New(deps, inv.Service())
+	pay := payment.New(deps, ord.Service())
+	ord.Service().SetPaymentCloser(pay.Service())
+	modules := []app.Module{user.New(deps), inv, ord, pay}
 	for _, m := range modules {
 		m.RegisterRoutes(api)
 		log.Debug("module registered", "module", m.Name())

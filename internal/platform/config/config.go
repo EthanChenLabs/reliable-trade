@@ -24,6 +24,9 @@ type Config struct {
 	MySQL    MySQLConfig    `yaml:"mysql"`
 	Redis    RedisConfig    `yaml:"redis"`
 	RabbitMQ RabbitMQConfig `yaml:"rabbitmq"`
+	Auth     AuthConfig     `yaml:"auth"`
+	Order    OrderConfig    `yaml:"order"`
+	Payment  PaymentConfig  `yaml:"payment"`
 }
 
 type AppConfig struct {
@@ -68,6 +71,27 @@ type RabbitMQConfig struct {
 	URL string `yaml:"url"`
 }
 
+type AuthConfig struct {
+	// JWTSecret 是 HS256 签名密钥，只应通过 RT_AUTH_JWT_SECRET 注入。
+	JWTSecret string `yaml:"jwt_secret"`
+}
+
+type OrderConfig struct {
+	// PayTimeout 是下单后的支付截止时长（orders.expires_at = created_at + PayTimeout）。
+	PayTimeout time.Duration `yaml:"pay_timeout"`
+}
+
+type PaymentConfig struct {
+	// MockSecret 是模拟支付渠道回调的 HMAC-SHA256 签名密钥，只应通过 RT_PAYMENT_MOCK_SECRET 注入。
+	MockSecret string `yaml:"mock_secret"`
+}
+
+// 本地开发用的默认密钥。Validate 在 prod 环境拒绝它们。
+const (
+	DevJWTSecret  = "local-dev-jwt-secret-change-me-0000"
+	DevMockSecret = "local-dev-mock-pay-secret-change-me"
+)
+
 // Default 返回本地开发可直接使用的默认配置（与 deploy/compose 对应）。
 func Default() Config {
 	return Config{
@@ -90,6 +114,9 @@ func Default() Config {
 		},
 		Redis:    RedisConfig{Addr: "127.0.0.1:6379"},
 		RabbitMQ: RabbitMQConfig{URL: "amqp://rt:rt@127.0.0.1:5672/"},
+		Auth:     AuthConfig{JWTSecret: DevJWTSecret},
+		Order:    OrderConfig{PayTimeout: 15 * time.Minute},
+		Payment:  PaymentConfig{MockSecret: DevMockSecret},
 	}
 }
 
@@ -136,6 +163,23 @@ func (c Config) Validate() error {
 	}
 	if c.App.ShutdownTimeout <= 0 {
 		errs = append(errs, errors.New("app.shutdown_timeout must be positive"))
+	}
+	if len(c.Auth.JWTSecret) < 32 {
+		errs = append(errs, errors.New("auth.jwt_secret must be at least 32 bytes"))
+	}
+	if len(c.Payment.MockSecret) < 32 {
+		errs = append(errs, errors.New("payment.mock_secret must be at least 32 bytes"))
+	}
+	if strings.EqualFold(c.App.Env, "prod") {
+		if c.Auth.JWTSecret == DevJWTSecret {
+			errs = append(errs, errors.New("auth.jwt_secret must not use the local default in prod"))
+		}
+		if c.Payment.MockSecret == DevMockSecret {
+			errs = append(errs, errors.New("payment.mock_secret must not use the local default in prod"))
+		}
+	}
+	if c.Order.PayTimeout <= 0 {
+		errs = append(errs, errors.New("order.pay_timeout must be positive"))
 	}
 	return errors.Join(errs...)
 }
@@ -197,6 +241,10 @@ func applyEnv(c *Config, lookup lookupFunc) error {
 	num("RT_REDIS_DB", &c.Redis.DB)
 
 	str("RT_RABBITMQ_URL", &c.RabbitMQ.URL)
+
+	str("RT_AUTH_JWT_SECRET", &c.Auth.JWTSecret)
+	dur("RT_ORDER_PAY_TIMEOUT", &c.Order.PayTimeout)
+	str("RT_PAYMENT_MOCK_SECRET", &c.Payment.MockSecret)
 
 	return errors.Join(errs...)
 }

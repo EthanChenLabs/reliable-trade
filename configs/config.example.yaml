@@ -34,3 +34,15 @@ redis:
 
 rabbitmq:
   url: "amqp://rt:rt@127.0.0.1:5672/"
+
+auth:
+  # HS256 密钥（>= 32 字节）。不要写在这里，用 RT_AUTH_JWT_SECRET 注入；
+  # 未设置时使用本地默认值，prod 环境会拒绝启动。
+  # jwt_secret: ""
+
+order:
+  pay_timeout: 15m         # 下单后支付截止时长
+
+payment:
+  # 模拟支付渠道回调签名密钥（>= 32 字节），用 RT_PAYMENT_MOCK_SECRET 注入
+  # mock_secret: ""

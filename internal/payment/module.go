@@ -1,28 +1,82 @@
 // Package payment 是 payment 业务模块。
 //
-// 支付：模拟支付、渠道回调（按 payment_no 反查租户）、退款；状态机见 docs/architecture/state-machines.md 第 3、4 节。
-//
-// 当前为骨架：只注册路由分组，业务实现见计划 §09 第 4 项。
+// 支付：发起支付、模拟渠道回调（按 payment_no 反查租户）、迟到支付自动退款；
+// 状态机见 docs/architecture/state-machines.md 第 3 节。
 package payment
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/EthanChenLabs/reliable-trade/internal/app"
+	"github.com/EthanChenLabs/reliable-trade/internal/order"
+	"github.com/EthanChenLabs/reliable-trade/internal/payment/mockchannel"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/httpserver"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/logger"
 )
+
+const maxCallbackBody = 64 << 10
 
 // Module 实现 app.Module。
 type Module struct {
 	deps *app.Deps
+	svc  *Service
 }
 
 // New 创建模块。
-func New(deps *app.Deps) *Module { return &Module{deps: deps} }
+func New(deps *app.Deps, orders *order.Service) *Module {
+	return &Module{deps: deps, svc: NewService(orders)}
+}
 
 // Name 返回模块名。
 func (m *Module) Name() string { return "payment" }
 
-// RegisterRoutes 注册本模块路由（尚未实现）。
+// Service 返回供其他模块使用的服务。
+func (m *Module) Service() *Service { return m.svc }
+
+// RegisterRoutes 注册本模块路由。回调入口不挂 JWT 鉴权，改为校验渠道签名。
 func (m *Module) RegisterRoutes(rg *gin.RouterGroup) {
-	_ = rg.Group("/payments")
+	rg.POST("/orders/:order_no/payments", m.deps.Auth.Middleware(), m.create)
+	rg.POST("/payments/callbacks/mock", m.mockCallback)
+}
+
+func (m *Module) create(c *gin.Context) {
+	uid, _ := order.MetaFrom(c)
+	v, created, err := m.svc.Create(c.Request.Context(), m.deps.DB, uid, c.Param("order_no"))
+	if err != nil {
+		httpserver.WriteError(c, err)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	c.JSON(status, v)
+}
+
+func (m *Module) mockCallback(c *gin.Context) {
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxCallbackBody))
+	if err != nil {
+		httpserver.WriteError(c, ErrInvalidCallback)
+		return
+	}
+	if !mockchannel.Verify(m.deps.Config.Payment.MockSecret, raw, c.GetHeader(mockchannel.SignatureHeader)) {
+		logger.FromContext(c.Request.Context()).Warn("payment callback signature invalid")
+		httpserver.WriteError(c, httpserver.NewError(http.StatusUnauthorized, "INVALID_SIGNATURE", "invalid signature"))
+		return
+	}
+	var n mockchannel.PaymentNotification
+	if err := json.Unmarshal(raw, &n); err != nil {
+		httpserver.WriteError(c, ErrInvalidCallback)
+		return
+	}
+	out, err := m.svc.HandlePaymentCallback(c.Request.Context(), m.deps.DB, raw, n)
+	if err != nil {
+		httpserver.WriteError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"result": out.Result, "reason": out.Reason})
 }

@@ -77,6 +77,7 @@ erDiagram
         bigint tenant_id FK
         varchar order_no "UK(tenant_id, order_no)"
         varchar idempotency_key "UK(tenant_id, idempotency_key)"
+        char request_hash "幂等键请求指纹"
         bigint user_id FK
         varchar status "见状态机"
         bigint total_amount "分"
