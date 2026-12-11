@@ -83,6 +83,7 @@ func TestDuplicateCallbacksAppliedOnce(t *testing.T) {
 		t.Errorf("stock %+v", s)
 	}
 	f.assertStockInvariants(t, "SKU-A", 10)
+	f.assertReconciled(t)
 }
 
 func TestCallbackRejections(t *testing.T) {
@@ -104,6 +105,10 @@ func TestCallbackRejections(t *testing.T) {
 	}
 	if n := f.count(t, `SELECT COUNT(*) FROM payment_callbacks WHERE tenant_id = ? AND result = 'REJECTED'`); n != 1 {
 		t.Errorf("rejected callbacks recorded=%d", n)
+	}
+	// 被拒的回调交给对账：只报这一条（未知 payment_no 的那条无法归属租户，不在租户对账里）。
+	if rep := f.assertReconciled(t, "CALLBACK_REJECTED"); len(rep.Issues) != 1 || rep.Issues[0].RefNo != pno {
+		t.Errorf("reconcile issues %+v", rep.Issues)
 	}
 }
 
@@ -132,6 +137,7 @@ func TestFailedCallbackAllowsRetry(t *testing.T) {
 	if st := f.orderStatus(t, no); st != "PAID" {
 		t.Errorf("order %s", st)
 	}
+	f.assertReconciled(t)
 }
 
 func TestLatePaymentAfterCancelIsRefunded(t *testing.T) {
@@ -166,6 +172,7 @@ func TestLatePaymentAfterCancelIsRefunded(t *testing.T) {
 		t.Errorf("stock must stay released: %+v", s)
 	}
 	f.assertStockInvariants(t, "SKU-A", 10)
+	f.assertReconciled(t, "LATE_PAYMENT")
 }
 
 func TestExpiredOrderCannotStartPayment(t *testing.T) {
@@ -230,4 +237,7 @@ func TestCancelVersusPaymentRace(t *testing.T) {
 	}
 	t.Logf("paid=%d cancelled=%d", paid, cancelled)
 	f.assertStockInvariants(t, "SKU-A", rounds)
+	if rep := f.assertReconciled(t, "LATE_PAYMENT"); len(rep.Issues) != cancelled {
+		t.Errorf("late payment issues=%d, cancelled=%d", len(rep.Issues), cancelled)
+	}
 }

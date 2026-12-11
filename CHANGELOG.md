@@ -22,3 +22,10 @@
 - JWT（HS256）鉴权中间件：租户与用户只来自令牌
 - `cmd/devtool`：造数据、签发令牌、模拟渠道回调（可重复投递）
 - 集成测试（真实 MySQL）：幂等重放、并发同键、防超卖、重复回调、取消与支付竞争、跨租户 404；CI 增加 MySQL 服务
+- 对账：`internal/reconcile` + `cmd/reconcile`，校验订单 / 支付 / 预占 / 库存 / 状态日志的一致性，结果写入 `reconciliation_runs` / `reconciliation_issues`；退出码 2 表示有 ERROR 级问题
+- 迁移 000007：对账扫描用索引 `orders (tenant_id, created_at)`、`payment_callbacks (result, received_at)`
+- 集成测试补齐：对账注入故障逐项检出、窗口与分页、全租户运行、混合并发负载（下单 / 支付 / 重投 / 失败重试 / 取消 / 竞争 / 迟到支付）结束后对账只剩迟到支付；原有并发与回调测试结束时也跑一次对账
+
+### 修复
+
+- 取消订单与并发下单在库存预占表上死锁（混合负载测试复现）：释放 / 确认预占改为只按主键加锁，不再对 `(tenant_id, order_id)` 二级索引加 next-key 锁

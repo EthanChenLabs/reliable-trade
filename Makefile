@@ -2,13 +2,13 @@ COMPOSE := docker compose -f deploy/compose/docker-compose.yml
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: help build test test-integration vet fmt up down logs ps migrate-up migrate-down run-server run-worker
+.PHONY: help build test test-integration vet fmt up down logs ps migrate-up migrate-down run-server run-worker reconcile
 
 help: ## 列出可用命令
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-14s %s\n", $$1, $$2}'
 
-build: ## 编译 server / worker / migrate 到 bin/
-	@for c in server worker migrate; do go build -ldflags "$(LDFLAGS)" -o bin/$$c ./cmd/$$c || exit 1; done
+build: ## 编译 server / worker / migrate / reconcile 到 bin/
+	@for c in server worker migrate reconcile; do go build -ldflags "$(LDFLAGS)" -o bin/$$c ./cmd/$$c || exit 1; done
 
 test: ## 运行单元测试（设置 RT_TEST_MYSQL_DSN 时同时运行集成测试）
 	go test -race ./...
@@ -46,3 +46,6 @@ run-server: ## 本机运行 server（依赖 make up 启动的中间件）
 
 run-worker: ## 本机运行 worker
 	RT_LOG_FORMAT=text go run ./cmd/worker
+
+reconcile: ## 对账（只读）：make reconcile ARGS='-since 24h -tenant 1 -dry-run'
+	go run ./cmd/reconcile $(ARGS)

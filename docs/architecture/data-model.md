@@ -183,13 +183,13 @@ erDiagram
 | users | `(tenant_id, email)` | — |
 | products | `(tenant_id, sku)` | `(tenant_id, status)` 商品列表 |
 | inventories | `(tenant_id, product_id)` | — |
-| orders | `(tenant_id, order_no)`、`(tenant_id, idempotency_key)` | `(tenant_id, user_id, created_at)` 我的订单；`(status, expires_at)` 超时关闭扫描（跨租户系统任务） |
+| orders | `(tenant_id, order_no)`、`(tenant_id, idempotency_key)` | `(tenant_id, user_id, created_at)` 我的订单；`(tenant_id, created_at)` 对账窗口扫描（迁移 000007）；`(status, expires_at)` 超时关闭扫描（跨租户系统任务） |
 | order_items | — | `(tenant_id, order_id)` |
 | inventory_reservations | `(tenant_id, order_item_id)` | `(tenant_id, order_id)`；`(tenant_id, product_id, status)` 库存对账 |
 | order_status_logs | — | `(tenant_id, order_id, created_at)` |
 | payments | `(payment_no)`、`(channel, channel_txn_id)` | `(tenant_id, order_id)`；`(status, created_at)` 支付过期扫描 |
 | refunds | `(refund_no)`、`(tenant_id, idempotency_key)` | `(tenant_id, payment_id)` |
-| payment_callbacks | `(channel, channel_txn_id, kind)` | `(ref_no)` |
+| payment_callbacks | `(channel, channel_txn_id, kind)` | `(ref_no)`；`(result, received_at)` 对账扫描被拒回调（迁移 000007） |
 | reconciliation_issues | — | `(run_id)`；`(tenant_id, status)` |
 
 说明：

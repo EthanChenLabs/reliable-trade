@@ -12,10 +12,12 @@ reliable-trade/
 │   ├── server/        # HTTP API 入口（Gin）
 │   ├── worker/        # 后台任务入口（超时关闭、对账、MQ 消费）
 │   ├── migrate/       # 数据库迁移（迁移文件内嵌在二进制中）
-│   └── devtool/       # 本地联调：造数据、签发 JWT、模拟支付渠道回调
+│   ├── devtool/       # 本地联调：造数据、签发 JWT、模拟支付渠道回调
+│   └── reconcile/     # 对账脚本（只读；订单 / 支付 / 库存一致性）
 ├── internal/
 │   ├── app/           # 依赖装配、模块接口
 │   ├── user/ order/ payment/ inventory/   # 业务模块
+│   ├── reconcile/     # 对账检查（不复用业务模块代码，按文档不变量直接查库）
 │   └── platform/      # config、logger、database、cache、mq、httpserver、health、tenant、auth、idempotency、migrator
 ├── migrations/        # golang-migrate SQL 迁移（MySQL 8.4，tenant_id 共享表）
 ├── configs/           # 示例配置
@@ -45,7 +47,7 @@ make down                     # 停止（make down ARGS=-v 同时清空数据卷
 make up && docker compose -f deploy/compose/docker-compose.yml stop server worker
 make run-server               # 默认配置即连接 127.0.0.1 上的 MySQL / Redis / RabbitMQ
 make test                     # 单元测试
-make test-integration         # 集成测试（下单、幂等、防超卖、重复回调、取消与支付竞争）
+make test-integration         # 集成测试（下单、幂等、防超卖、重复回调、取消与支付竞争、对账、混合并发负载）
 ```
 
 配置优先级：默认值 → 配置文件（`-config` 或 `RT_CONFIG`，示例见 [configs/config.example.yaml](configs/config.example.yaml)）→ 环境变量（`RT_MYSQL_DSN`、`RT_LOG_LEVEL` 等）。Compose 中的账号密码仅用于本地开发，可在 `deploy/compose/.env` 覆盖。
@@ -80,7 +82,17 @@ go run ./cmd/devtool mockpay -payment <payment_no> -amount 3980 -repeat 3
 | `POST /api/v1/orders/{no}/payments` | 锁订单后发起支付；已有 `PENDING` 支付单则返回它；过了支付截止时间返回 409 `ORDER_EXPIRED` |
 | `POST /api/v1/payments/callbacks/mock` | 渠道回调，无 JWT，校验 `X-Mock-Signature`；去重记录与状态迁移同事务；取消后到达的成功回调自动创建退款单 |
 
-> 当前处于 V0.1a：下单、库存预扣、幂等键、模拟支付回调已实现；超时关闭任务、退款执行、登录接口与对账脚本待实现（见[项目规划 §09](docs/reliable-trade-plan.md)）。
+## 对账
+
+```bash
+make reconcile                                     # 全部租户、最近 24 小时，结果写入 reconciliation_runs / _issues
+go run ./cmd/reconcile -tenant 1 -since 2h -dry-run  # 只看报告不写库
+go run ./cmd/reconcile -from 2026-12-10T00:00:00+08:00 -to 2026-12-11T00:00:00+08:00 -format json
+```
+
+退出码 0 = 无 ERROR；2 = 有 ERROR 级问题（`-strict` 时 WARN 也算）；1 = 运行失败。检查项与处理建议见 [对账说明](docs/architecture/reconciliation.md)。
+
+> 当前处于 V0.1b：下单、库存预扣、幂等键、模拟支付回调、集成测试与对账脚本已实现；超时关闭任务、退款执行与登录接口待实现（见[项目规划 §09](docs/reliable-trade-plan.md)）。
 
 ## 文档
 
@@ -88,6 +100,7 @@ go run ./cmd/devtool mockpay -payment <payment_no> -amount 3980 -repeat 3
 - [开发计划](docs/development-plan.md)
 - [核心状态机](docs/architecture/state-machines.md)
 - [数据模型与 ER 图](docs/architecture/data-model.md)
+- [对账说明](docs/architecture/reconciliation.md)
 - [架构决策记录](docs/adr/README.md)
 - [贡献指南](CONTRIBUTING.md)
 - [更新日志](CHANGELOG.md)

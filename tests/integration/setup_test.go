@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ import (
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/database"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/httpserver"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/migrator"
+	"github.com/EthanChenLabs/reliable-trade/internal/reconcile"
 	"github.com/EthanChenLabs/reliable-trade/migrations"
 )
 
@@ -291,4 +293,28 @@ func (f *fixture) assertStockInvariants(t *testing.T, sku string, initial int) {
 	if s.Available+s.Reserved+agg.Confirmed != initial {
 		t.Errorf("%s: available(%d)+reserved(%d)+confirmed(%d) != initial(%d)", sku, s.Available, s.Reserved, agg.Confirmed, initial)
 	}
+}
+
+// ---- 对账 ----
+
+// reconcileTenant 对本租户做一次只读对账（dry-run），窗口覆盖测试期间创建的全部订单。
+func (f *fixture) reconcileTenant(t *testing.T) reconcile.Report {
+	t.Helper()
+	now := time.Now().UTC()
+	rep, err := reconcile.Run(context.Background(), env.db, reconcile.Options{
+		TenantID: f.TenantID, From: now.Add(-time.Hour), To: now.Add(time.Hour), DryRun: true, BatchSize: 7})
+	must(t, err)
+	return rep
+}
+
+// assertReconciled 断言对账只发现 allowed 中列出的问题类型（通常为空，或迟到支付 LATE_PAYMENT）。
+func (f *fixture) assertReconciled(t *testing.T, allowed ...string) reconcile.Report {
+	t.Helper()
+	rep := f.reconcileTenant(t)
+	for _, is := range rep.Issues {
+		if !slices.Contains(allowed, is.Type) {
+			t.Errorf("reconcile: unexpected %s %s %s %v", is.Severity, is.Type, is.RefNo, is.Detail)
+		}
+	}
+	return rep
 }

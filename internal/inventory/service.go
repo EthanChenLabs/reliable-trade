@@ -105,14 +105,28 @@ func (s *Service) Release(ctx context.Context, tx *gorm.DB, orderID uint64) erro
 	})
 }
 
-// transition 锁定订单的预占记录，逐条以 status 为条件迁移并调整库存。
+// transition 锁定订单的预占记录，逐条以 status 为条件迁移并调整库存（按 product_id 升序，与 Reserve 一致）。
 // 已经不是 from 状态的记录跳过（重复调用幂等）。
+//
+// 加锁只按主键：先用一致性读取出预占 id，再 SELECT ... WHERE id IN (...) FOR UPDATE。
+// 若直接按 (tenant_id, order_id) 二级索引做加锁读，可重复读级别会加 next-key 锁，锁住索引末尾的间隙；
+// 并发下单已持有库存行锁、再插入新预占时会被这个间隙锁挡住，而本事务接着要更新同一库存行 → 死锁
+// （混合负载集成测试 TestMixedWorkloadReconciles 复现过）。调用方已锁住订单行，同一订单的预占不会被并发修改，
+// 加锁读读到的是最新已提交版本，状态仍以加锁后的结果为准。
 func (s *Service) transition(ctx context.Context, tx *gorm.DB, orderID uint64, from, to string,
 	delta func(q int) map[string]any) error {
 	db := tx.WithContext(ctx)
+	var ids []uint64
+	if err := db.Model(&Reservation{}).Scopes(tenant.Scope(ctx)).
+		Where("order_id = ?", orderID).Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
 	var rs []Reservation
 	if err := db.Scopes(tenant.Scope(ctx)).Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("order_id = ?", orderID).Order("product_id").Find(&rs).Error; err != nil {
+		Where("id IN ?", ids).Order("product_id").Find(&rs).Error; err != nil {
 		return err
 	}
 	for _, r := range rs {

@@ -121,11 +121,11 @@ stateDiagram-v2
 | `RESERVED` → `RELEASED` | `reserved -= n, available += n` |
 | `CONFIRMED` → `RESTOCKED` | `available += n`（MVP 假设退款即退货入库） |
 
-不变量（对账脚本校验）：
+不变量（对账脚本校验，检查项全表见 [reconciliation.md](reconciliation.md)）：
 
 - 任意时刻 `available >= 0`、`reserved >= 0`。
 - 每个 SKU：`reserved = Σ 状态为 RESERVED 的预占数量`。
-- 每个 SKU：`初始库存 + 入库调整 = available + reserved + Σ CONFIRMED 数量`。
+- 每个 SKU：`初始库存 + 入库调整 = available + reserved + Σ CONFIRMED 数量`（需要入库流水表，目前只在集成测试里按已知初始库存校验）。
 
 ## 5. 三者联动总览
 
