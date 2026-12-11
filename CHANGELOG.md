@@ -28,4 +28,5 @@
 
 ### 修复
 
+- RabbitMQ 重启或网络中断后 server / worker 不会重连，`/readyz` 一直报 rabbitmq 失败直到手动重启进程：`mq.Conn` 改为后台监控连接并按指数退避（带抖动，`rabbitmq.reconnect_min` / `reconnect_max`，默认 500ms / 30s）自动重连，恢复后 `/readyz` 自动转为就绪；新增 `Consume`（断线后自动重建 channel 并重新声明、订阅）与 `Publish`（channel 失效自动重开），供后续消费者 / 发布者使用。测试通过可切断的 TCP 代理模拟 broker 宕机与恢复，CI 增加 RabbitMQ 服务。MySQL（database/sql 连接池）与 Redis（go-redis 连接池）本身会重建连接，已用真实重启验证无需改动
 - 取消订单与并发下单在库存预占表上死锁（混合负载测试复现）：释放 / 确认预占改为只按主键加锁，不再对 `(tenant_id, order_id)` 二级索引加 next-key 锁

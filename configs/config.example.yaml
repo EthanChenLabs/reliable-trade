@@ -34,6 +34,9 @@ redis:
 
 rabbitmq:
   url: "amqp://rt:rt@127.0.0.1:5672/"
+  # 断线自动重连的指数退避（带抖动）下限与上限
+  reconnect_min: 500ms
+  reconnect_max: 30s
 
 auth:
   # HS256 密钥（>= 32 字节）。不要写在这里，用 RT_AUTH_JWT_SECRET 注入；
