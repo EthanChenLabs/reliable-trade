@@ -72,4 +72,8 @@ server 监听 8080。worker 仅在传入 `-health-addr=:8081` 时开启探针端
 
 worker 收到 SIGTERM 后 `/readyz` 返回 503，`/healthz` 保持 200 直到当前批次完成；超过关闭超时会取消在途事务并再等最多 5 秒让其回滚，合计 28 秒，仍在宽限期内。server 未就绪（依赖失败或摘流中）时响应带 `Connection: close`，让 keep-alive 客户端换到其他副本。修改 `RT_APP_SHUTDOWN_TIMEOUT` 或 `RT_APP_DRAIN_DELAY` 时同步调整 `terminationGracePeriodSeconds`。演练结果见 [docs/reports/2026-12-12-graceful-shutdown-probes.md](../../docs/reports/2026-12-12-graceful-shutdown-probes.md)。
 
+## 升级与回滚
+
+首次安装之后，用 `scripts/upgrade.sh [IMAGE]` 升级、`scripts/rollback.sh` 回滚。两个脚本在 `deploy.sh` 外加了发布锁、发布记录（镜像 + `trade-config` + 迁移版本）和发布后对账 Job（`reconcile.yaml`）。回滚只回退镜像与配置，数据库迁移不回退。步骤、验证点和迁移兼容规则见 [Runbook：升级与回滚](../../docs/runbooks/rollback.md)。
+
 保留数据、暂停应用时执行 `kubectl -n reliable-trade scale deployment/server deployment/worker --replicas=0`。再次运行部署脚本恢复。删除命名空间会一并删除 Secret 和 PVC，可能导致实验数据永久丢失。
