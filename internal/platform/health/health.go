@@ -41,10 +41,11 @@ func (c *Checker) Add(name string, fn CheckFunc) {
 // SetDraining 标记进入停机流程：此后 readiness 返回 503，让流量先摘除再关闭服务。
 func (c *Checker) SetDraining() { c.draining.Store(true) }
 
-// Result 是 readiness 的响应体。
+// Result 是存活与就绪检查的响应体。
 type Result struct {
-	Status string            `json:"status"`
-	Checks map[string]string `json:"checks,omitempty"`
+	Status  string            `json:"status"`
+	Version string            `json:"version,omitempty"`
+	Checks  map[string]string `json:"checks,omitempty"`
 }
 
 // Check 并发执行所有检查。
@@ -96,9 +97,9 @@ func (c *Checker) Check(ctx context.Context) (Result, bool) {
 }
 
 // Register 在路由上挂载 /healthz 与 /readyz。
-func (c *Checker) Register(r gin.IRoutes) {
+func (c *Checker) Register(r gin.IRoutes, version string) {
 	r.GET("/healthz", func(ctx *gin.Context) {
-		ctx.JSON(http.StatusOK, Result{Status: "ok"})
+		ctx.JSON(http.StatusOK, Result{Status: "ok", Version: version})
 	})
 	r.GET("/readyz", func(ctx *gin.Context) {
 		res, ok := c.Check(ctx.Request.Context())

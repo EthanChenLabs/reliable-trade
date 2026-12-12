@@ -6,6 +6,7 @@
 
 ### 新增
 
+- CI 构建并扫描部署镜像，按 main 提交 SHA 或 `v0.2.x` 发布到 GHCR。可通过 `/healthz` 的 `version` 核对部署与回滚版本。
 - 模拟全额退款。用户可提交退款申请，worker 处理用户退款和迟到支付退款。支持签名回调、重复投递、退避重试、中断恢复、退款对账和 `devtool mockrefund`。启动新版前先应用迁移 000008。
 - Worker 分批关闭超时未支付订单，同事务关闭待支付单、释放库存预占、记录 `TIMEOUT`。支持多副本并发和退出时等待当前批次。新增 `order.expiry_scan_interval`（默认 10 秒）与 `order.expiry_batch_size`（默认 100）。
 - 初始化项目目录结构

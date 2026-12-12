@@ -16,7 +16,7 @@ func serve(t *testing.T, c *Checker, path string) (int, Result) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	c.Register(r)
+	c.Register(r, "v0.2.1")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 	var res Result
@@ -56,10 +56,10 @@ func TestReadyTimeout(t *testing.T) {
 func TestDrainingAndLiveness(t *testing.T) {
 	c := New(time.Second)
 	c.SetDraining()
-	if code, res := serve(t, c, "/readyz"); code != http.StatusServiceUnavailable || res.Status != "draining" {
+	if code, res := serve(t, c, "/readyz"); code != http.StatusServiceUnavailable || res.Status != "draining" || res.Version != "" {
 		t.Fatalf("code=%d res=%+v", code, res)
 	}
-	if code, _ := serve(t, c, "/healthz"); code != http.StatusOK {
-		t.Fatalf("liveness should stay 200 while draining, got %d", code)
+	if code, res := serve(t, c, "/healthz"); code != http.StatusOK || res.Status != "ok" || res.Version != "v0.2.1" {
+		t.Fatalf("liveness while draining: code=%d res=%+v", code, res)
 	}
 }
