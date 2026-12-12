@@ -17,6 +17,7 @@ const (
 	EventCreate       = "CREATE"
 	EventPaySucceeded = "PAY_SUCCEEDED"
 	EventCancel       = "CANCEL"
+	EventTimeout      = "TIMEOUT"
 )
 
 // Order 对应 orders 表。

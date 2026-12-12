@@ -6,6 +6,7 @@
 
 ### 新增
 
+- Worker 分批关闭超时未支付订单，同事务关闭待支付单、释放库存预占、记录 `TIMEOUT`。支持多副本并发和退出时等待当前批次。新增 `order.expiry_scan_interval`（默认 10 秒）与 `order.expiry_batch_size`（默认 100）。
 - 初始化项目目录结构
 - 核心状态机、数据模型（ER 图）与 ADR 0001（共享表多租户）
 - Gin 模块化单体骨架：`cmd/server`、`cmd/worker`、`cmd/migrate`，user / order / payment / inventory 模块占位

@@ -33,7 +33,7 @@ const (
 	MaxQuantity = 999
 )
 
-// PaymentCloser 由 payment 模块实现：订单取消时在同一事务内关闭该订单所有 PENDING 支付单。
+// PaymentCloser 由 payment 模块实现，在订单取消或超时时同事务关闭所有 PENDING 支付单。
 // 用接口在装配时注入，避免 order 与 payment 包互相导入。
 type PaymentCloser interface {
 	CloseOpenPayments(ctx context.Context, tx *gorm.DB, orderID uint64) error
@@ -255,18 +255,7 @@ func (s *Service) Cancel(ctx context.Context, db *gorm.DB, userID uint64, orderN
 		default:
 			return ErrStateConflict
 		}
-		if err := s.transition(ctx, tx, &o, StatusCancelled, nil); err != nil {
-			return err
-		}
-		if err := s.inv.Release(ctx, tx, o.ID); err != nil {
-			return err
-		}
-		if s.closer != nil {
-			if err := s.closer.CloseOpenPayments(ctx, tx, o.ID); err != nil {
-				return err
-			}
-		}
-		if err := s.writeLog(ctx, tx, o.ID, StatusPendingPayment, StatusCancelled, EventCancel, meta); err != nil {
+		if err := s.closePending(ctx, tx, &o, StatusCancelled, EventCancel, meta); err != nil {
 			return err
 		}
 		view, err = s.view(ctx, tx, o)
@@ -276,6 +265,23 @@ func (s *Service) Cancel(ctx context.Context, db *gorm.DB, userID uint64, orderN
 		logger.FromContext(ctx).Info("order cancelled", "order_no", orderNo)
 	}
 	return view, err
+}
+
+// closePending 由取消和超时共用。调用方已锁定订单并确认其仍在等待支付。
+func (s *Service) closePending(ctx context.Context, tx *gorm.DB, o *Order, to, event string, meta Meta) error {
+	if s.closer == nil {
+		return errors.New("order: payment closer is required")
+	}
+	if err := s.transition(ctx, tx, o, to, nil); err != nil {
+		return err
+	}
+	if err := s.closer.CloseOpenPayments(ctx, tx, o.ID); err != nil {
+		return err
+	}
+	if err := s.inv.Release(ctx, tx, o.ID); err != nil {
+		return err
+	}
+	return s.writeLog(ctx, tx, o.ID, StatusPendingPayment, to, event, meta)
 }
 
 // LockForPayment 在调用方事务中锁定当前用户的订单（SELECT ... FOR UPDATE），并检查可以发起支付：

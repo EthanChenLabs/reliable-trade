@@ -22,6 +22,8 @@ func TestLoadPrecedence(t *testing.T) {
 	}
 	t.Setenv("RT_LOG_LEVEL", "warn")
 	t.Setenv("RT_APP_SHUTDOWN_TIMEOUT", "3s")
+	t.Setenv("RT_ORDER_EXPIRY_SCAN_INTERVAL", "2s")
+	t.Setenv("RT_ORDER_EXPIRY_BATCH_SIZE", "7")
 
 	cfg, err := Load(path)
 	if err != nil {
@@ -41,6 +43,22 @@ func TestLoadPrecedence(t *testing.T) {
 	}
 	if cfg.MySQL.MaxIdleConns != Default().MySQL.MaxIdleConns {
 		t.Errorf("unset fields should keep defaults")
+	}
+	if cfg.Order.ExpiryScanInterval != 2*time.Second || cfg.Order.ExpiryBatchSize != 7 {
+		t.Errorf("order config: %+v", cfg.Order)
+	}
+}
+
+func TestExpiryConfigRequiresPositiveValues(t *testing.T) {
+	cfg := Default()
+	cfg.Order.ExpiryBatchSize = 0
+	if cfg.Validate() == nil {
+		t.Error("accepted zero batch size")
+	}
+	cfg = Default()
+	cfg.Order.ExpiryScanInterval = -time.Second
+	if cfg.Validate() == nil {
+		t.Error("accepted negative scan interval")
 	}
 }
 

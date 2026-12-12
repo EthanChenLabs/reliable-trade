@@ -1,7 +1,7 @@
 // Package order 是 order 业务模块。
 //
 // 订单：创建（同事务预占库存）、取消、查询；状态机见 docs/architecture/state-machines.md 第 2 节。
-// 超时关闭由 worker 定时任务负责（后续实现）。
+// 超时关闭由 worker 定时任务负责。
 package order
 
 import (
