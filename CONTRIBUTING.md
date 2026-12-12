@@ -6,7 +6,7 @@
 
 `main` 始终保持可用，**不直接向 `main` 提交**。每项改动都走「分支 → PR → 合并」：
 
-1. **从最新 `main` 拉分支**：一项任务一个分支（如 `feat/timeout-close`、`fix/mq-reconnect`；云端会话的分支名形如 `claude/...`）。
+1. **先同步 `main`，再拉分支**：多人协作时 `main` 随时可能有新合并，切新分支前**务必先 `git pull`**，否则新分支会基于旧代码。一项任务一个分支（如 `feat/timeout-close`、`fix/mq-reconnect`；云端会话的分支名形如 `claude/...`）。
    ```bash
    git switch main && git pull
    git switch -c feat/xxx
@@ -17,9 +17,15 @@
    make test                 # 单元测试
    make test-integration     # 涉及数据库 / MQ 时（需先 make up）
    ```
-3. **推送分支并发起 PR**：PR 描述写清改了什么、为什么、怎么验证的。
-4. **评审与 CI**：CI（gofmt、vet、`go test -race`、编译全部 `cmd/`）通过、维护者评审确认后再合并。
-5. **合并后删除分支**，下一项任务重新从最新 `main` 开始。
+3. **推送前再同步一次 `main`**：开发期间别人的 PR 可能已合并。推送或更新 PR 前，把最新 `main` 变基进来，冲突在本地解决并重新跑测试。
+   ```bash
+   git fetch origin
+   git rebase origin/main          # 有冲突：改完 git add <文件>，再 git rebase --continue
+   git push --force-with-lease     # 分支已推送过时需要；只对自己的分支这样做
+   ```
+4. **推送分支并发起 PR**：PR 描述写清改了什么、为什么、怎么验证的。
+5. **评审与 CI**：CI（gofmt、vet、`go test -race`、编译全部 `cmd/`）通过、维护者评审确认后再合并。
+6. **合并后删除分支**，下一项任务回到第 1 步，从最新 `main` 开始。
 
 ### Issue 与 PR 的关系
 
