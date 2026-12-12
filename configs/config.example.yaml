@@ -25,7 +25,9 @@ mysql:
   max_open_conns: 20
   max_idle_conns: 10
   conn_max_lifetime: 30m
-  conn_max_idle_time: 5m
+  conn_max_idle_time: 8s     # 须不超过 session_wait_timeout 的一半
+  session_wait_timeout: 20s  # 会话级 wait_timeout：与 MySQL 断网后，遗留事务最多再持锁约这么久
+  lock_wait_timeout: 5s      # 会话级 innodb_lock_wait_timeout：等锁超时返回 503 BUSY
   slow_threshold: 200ms
 
 redis:
