@@ -1,4 +1,4 @@
-// Command worker 定时关闭超时订单及关联支付单，收到 SIGTERM 后等待当前批次完成。
+// Command worker 定时关单和执行模拟退款，收到 SIGTERM 后等待当前批次完成。
 package main
 
 import (
@@ -55,12 +55,17 @@ func run() error {
 	}()
 
 	orders := order.NewService(inventory.NewService(), cfg.Order.PayTimeout)
-	orders.SetPaymentCloser(payment.NewService(orders))
+	payments := payment.NewService(orders)
+	orders.SetPaymentCloser(payments)
 	// 停止调度与取消在途事务分开，只有超过退出时限才中断当前批次。
 	work, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelWork()
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		runRefunds(ctx, work, deps, payments)
+	}()
 	go func() {
 		defer wg.Done()
 		runExpiry(ctx, work, deps, orders)

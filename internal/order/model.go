@@ -14,10 +14,13 @@ const (
 
 // 状态迁移事件，写入 order_status_logs.event。
 const (
-	EventCreate       = "CREATE"
-	EventPaySucceeded = "PAY_SUCCEEDED"
-	EventCancel       = "CANCEL"
-	EventTimeout      = "TIMEOUT"
+	EventCreate          = "CREATE"
+	EventPaySucceeded    = "PAY_SUCCEEDED"
+	EventCancel          = "CANCEL"
+	EventTimeout         = "TIMEOUT"
+	EventRefundRequested = "REFUND_REQUESTED"
+	EventRefundFailed    = "REFUND_FAILED"
+	EventRefundSucceeded = "REFUND_SUCCEEDED"
 )
 
 // Order 对应 orders 表。

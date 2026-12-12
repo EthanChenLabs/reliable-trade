@@ -19,8 +19,12 @@ func cleanOrder(status string) orderData {
 	switch status {
 	case orderPaid, orderRefunding:
 		o.Payments = []paymentRow{{ID: 10, PaymentNo: "P10", Status: paySucceeded, Amount: 3000, Currency: "CNY", SucceededAt: ptr(t0.Add(time.Minute))}}
+		if status == orderRefunding {
+			o.Payments[0].Refunds = []refundRow{{RefundNo: "R10", Reason: "USER_REQUEST", Status: "PROCESSING", Amount: 3000}}
+		}
 	case orderRefunded:
 		o.Payments = []paymentRow{{ID: 10, PaymentNo: "P10", Status: payRefunded, Amount: 3000, Currency: "CNY", SucceededAt: ptr(t0.Add(time.Minute))}}
+		o.Payments[0].Refunds = []refundRow{{RefundNo: "R10", Reason: "USER_REQUEST", Status: "SUCCEEDED", Amount: 3000}}
 	case orderCancelled, orderClosed:
 		o.Payments = []paymentRow{{ID: 10, PaymentNo: "P10", Status: "CLOSED", Amount: 3000, Currency: "CNY"}}
 	}
@@ -103,6 +107,7 @@ func TestCheckPaymentsByOrderState(t *testing.T) {
 	userRefundOnly.Refunds = []refundRow{{RefundNo: "R2", Reason: "USER_REQUEST", Status: "PENDING", Amount: 3000}}
 	refundedLate := late
 	refundedLate.Status = payRefunded
+	refundedLate.Refunds = []refundRow{{RefundNo: "R1", Reason: refundReasonLatePayment, Status: "SUCCEEDED", Amount: 3000}}
 
 	tests := []struct {
 		name   string
@@ -112,10 +117,10 @@ func TestCheckPaymentsByOrderState(t *testing.T) {
 	}{
 		{"paid without payment", orderPaid, func(o *orderData) { o.Payments = nil }, []string{TypePaidWithoutPayment}},
 		{"paid with only failed", orderPaid, func(o *orderData) { o.Payments[0].Status = "FAILED" }, []string{TypePaidWithoutPayment}},
-		{"refunded order, payment not refunded", orderRefunded, func(o *orderData) { o.Payments[0].Status = paySucceeded }, []string{TypeLatePaymentNoRefund, TypePaidWithoutPayment}},
+		{"refunded order, payment not refunded", orderRefunded, func(o *orderData) { o.Payments[0].Status = paySucceeded }, []string{TypeLatePaymentNoRefund, TypePaidWithoutPayment, TypeRefundMismatch}},
 		{"paid twice, second refunded", orderPaid, func(o *orderData) { o.Payments = append(o.Payments, withRefund) }, []string{TypeLatePayment}},
 		{"paid twice, no refund", orderPaid, func(o *orderData) { o.Payments = append(o.Payments, late) }, []string{TypeLatePaymentNoRefund}},
-		{"paid twice, refund of other kind", orderPaid, func(o *orderData) { o.Payments = append(o.Payments, userRefundOnly) }, []string{TypeLatePaymentNoRefund}},
+		{"paid twice, refund of other kind", orderPaid, func(o *orderData) { o.Payments = append(o.Payments, userRefundOnly) }, []string{TypeLatePaymentNoRefund, TypeRefundMismatch}},
 		{"cancelled, late payment refunded", orderCancelled, func(o *orderData) { o.Payments = []paymentRow{withRefund} }, []string{TypeLatePayment}},
 		{"closed, late payment no refund", orderClosed, func(o *orderData) { o.Payments = []paymentRow{late} }, []string{TypeLatePaymentNoRefund}},
 		{"cancelled, late payment closed loop", orderCancelled, func(o *orderData) { o.Payments = []paymentRow{refundedLate} }, nil},
@@ -147,6 +152,27 @@ func TestPrimaryPaymentIsEarliest(t *testing.T) {
 	}
 	if got[0].Detail["order_no"] != "O1" {
 		t.Errorf("detail should carry order_no: %+v", got[0].Detail)
+	}
+}
+
+func TestRefundConsistency(t *testing.T) {
+	o := cleanOrder(orderClosed)
+	p := &o.Payments[0]
+	p.Status = paySucceeded
+	p.Refunds = []refundRow{{RefundNo: "R1", Reason: refundReasonLatePayment, Status: "FAILED", Amount: 3000}}
+	got := checkOrder(o, t0, time.Minute)
+	if len(got) != 1 || got[0].Type != TypeRefundFailed || got[0].Severity != SeverityError || got[0].RefNo != "R1" {
+		t.Fatalf("exhausted late refund: %+v", got)
+	}
+	o = cleanOrder(orderRefunded)
+	o.Payments[0].Refunds = nil
+	if got := checkRefunds(o); len(got) == 0 {
+		t.Fatal("missing successful refund was not detected")
+	}
+	o = cleanOrder(orderRefunding)
+	o.Payments[0].Refunds = append(o.Payments[0].Refunds, o.Payments[0].Refunds[0])
+	if got := checkRefunds(o); len(got) == 0 {
+		t.Fatal("duplicate active refunds were not detected")
 	}
 }
 

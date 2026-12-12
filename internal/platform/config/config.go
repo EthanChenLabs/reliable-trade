@@ -88,7 +88,8 @@ type OrderConfig struct {
 
 type PaymentConfig struct {
 	// MockSecret 是模拟支付渠道回调的 HMAC-SHA256 签名密钥，只应通过 RT_PAYMENT_MOCK_SECRET 注入。
-	MockSecret string `yaml:"mock_secret"`
+	MockSecret       string `yaml:"mock_secret"`
+	MockRefundResult string `yaml:"mock_refund_result"`
 }
 
 // 本地开发用的默认密钥。Validate 在 prod 环境拒绝它们。
@@ -121,7 +122,7 @@ func Default() Config {
 		RabbitMQ: RabbitMQConfig{URL: "amqp://rt:rt@127.0.0.1:5672/", ReconnectMin: 500 * time.Millisecond, ReconnectMax: 30 * time.Second},
 		Auth:     AuthConfig{JWTSecret: DevJWTSecret},
 		Order:    OrderConfig{PayTimeout: 15 * time.Minute, ExpiryScanInterval: 10 * time.Second, ExpiryBatchSize: 100},
-		Payment:  PaymentConfig{MockSecret: DevMockSecret},
+		Payment:  PaymentConfig{MockSecret: DevMockSecret, MockRefundResult: "SUCCESS"},
 	}
 }
 
@@ -174,6 +175,9 @@ func (c Config) Validate() error {
 	}
 	if len(c.Payment.MockSecret) < 32 {
 		errs = append(errs, errors.New("payment.mock_secret must be at least 32 bytes"))
+	}
+	if c.Payment.MockRefundResult != "SUCCESS" && c.Payment.MockRefundResult != "FAILED" {
+		errs = append(errs, errors.New("payment.mock_refund_result must be SUCCESS or FAILED"))
 	}
 	if strings.EqualFold(c.App.Env, "prod") {
 		if c.Auth.JWTSecret == DevJWTSecret {
@@ -263,6 +267,7 @@ func applyEnv(c *Config, lookup lookupFunc) error {
 	dur("RT_ORDER_EXPIRY_SCAN_INTERVAL", &c.Order.ExpiryScanInterval)
 	num("RT_ORDER_EXPIRY_BATCH_SIZE", &c.Order.ExpiryBatchSize)
 	str("RT_PAYMENT_MOCK_SECRET", &c.Payment.MockSecret)
+	str("RT_PAYMENT_MOCK_REFUND_RESULT", &c.Payment.MockRefundResult)
 
 	return errors.Join(errs...)
 }

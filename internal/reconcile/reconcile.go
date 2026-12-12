@@ -46,6 +46,8 @@ const (
 	TypeLatePayment           = "LATE_PAYMENT"            // 迟到 / 重复支付，已建退款单
 	TypeLatePaymentNoRefund   = "LATE_PAYMENT_NO_REFUND"  // 迟到 / 重复支付，缺退款单
 	TypeCallbackRejected      = "CALLBACK_REJECTED"       // 被拒绝的渠道回调
+	TypeRefundMismatch        = "REFUND_MISMATCH"         // 退款与订单、支付单不一致
+	TypeRefundFailed          = "REFUND_FAILED"           // 迟到支付退款已耗尽重试
 )
 
 // Issue 是一条对账问题。
@@ -367,18 +369,28 @@ func loadOrders(tx *gorm.DB, tid uint64, from, to, afterAt time.Time, afterID ui
 		return nil, err
 	}
 	var refunds []struct {
+		OrderID   uint64
 		PaymentID uint64
 		RefundNo  string
 		Reason    string
 		Status    string
 		Amount    int64
 	}
-	if err := tx.Raw(`SELECT payment_id, refund_no, reason, status, amount FROM refunds
+	if err := tx.Raw(`SELECT order_id, payment_id, refund_no, reason, status, amount FROM refunds
 		WHERE tenant_id = ? AND order_id IN ? ORDER BY id`, tid, ids).Scan(&refunds).Error; err != nil {
 		return nil, err
 	}
 	refundsByPayment := map[uint64][]refundRow{}
+	paymentOrders := make(map[uint64]uint64, len(pays))
+	for _, p := range pays {
+		paymentOrders[p.ID] = p.OrderID
+	}
 	for _, r := range refunds {
+		if paymentOrders[r.PaymentID] != r.OrderID {
+			o := idx[r.OrderID]
+			o.OrphanRefunds = append(o.OrphanRefunds, r.RefundNo)
+			continue
+		}
 		refundsByPayment[r.PaymentID] = append(refundsByPayment[r.PaymentID],
 			refundRow{RefundNo: r.RefundNo, Reason: r.Reason, Status: r.Status, Amount: r.Amount})
 	}

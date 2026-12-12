@@ -49,5 +49,6 @@ order:
   expiry_batch_size: 100    # 单批扫描上限，每单独立事务
 
 payment:
+  mock_refund_result: SUCCESS # 设为 FAILED 可演练失败重试
   # 模拟支付渠道回调签名密钥（>= 32 字节），用 RT_PAYMENT_MOCK_SECRET 注入
   # mock_secret: ""

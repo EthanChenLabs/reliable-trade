@@ -243,7 +243,7 @@ func (s *Service) view(ctx context.Context, db *gorm.DB, o Order) (View, error) 
 func (s *Service) Cancel(ctx context.Context, db *gorm.DB, userID uint64, orderNo string, meta Meta) (View, error) {
 	var view View
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		o, err := s.lockByNo(ctx, tx, userID, orderNo)
+		o, err := s.LockByNo(ctx, tx, userID, orderNo)
 		if err != nil {
 			return err
 		}
@@ -287,7 +287,7 @@ func (s *Service) closePending(ctx context.Context, tx *gorm.DB, o *Order, to, e
 // LockForPayment 在调用方事务中锁定当前用户的订单（SELECT ... FOR UPDATE），并检查可以发起支付：
 // 状态为 PENDING_PAYMENT 且未过支付截止时间。供 payment 模块发起支付时使用。
 func (s *Service) LockForPayment(ctx context.Context, tx *gorm.DB, userID uint64, orderNo string) (Order, error) {
-	o, err := s.lockByNo(ctx, tx, userID, orderNo)
+	o, err := s.LockByNo(ctx, tx, userID, orderNo)
 	if err != nil {
 		return Order{}, err
 	}
@@ -332,7 +332,8 @@ func (s *Service) MarkPaid(ctx context.Context, tx *gorm.DB, o *Order, meta Meta
 	return true, nil
 }
 
-func (s *Service) lockByNo(ctx context.Context, tx *gorm.DB, userID uint64, orderNo string) (Order, error) {
+// LockByNo 按当前用户和订单号锁定订单，供发起支付、退款和取消使用。
+func (s *Service) LockByNo(ctx context.Context, tx *gorm.DB, userID uint64, orderNo string) (Order, error) {
 	var o Order
 	err := tx.WithContext(ctx).Scopes(tenant.Scope(ctx)).Clauses(clause.Locking{Strength: "UPDATE"}).
 		Where("order_no = ? AND user_id = ?", orderNo, userID).Take(&o).Error

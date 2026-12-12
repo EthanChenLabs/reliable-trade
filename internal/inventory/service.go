@@ -98,6 +98,13 @@ func (s *Service) Confirm(ctx context.Context, tx *gorm.DB, orderID uint64) erro
 	})
 }
 
+// Restock 仅回补曾经确认售出的库存，不改变其他订单的预占。
+func (s *Service) Restock(ctx context.Context, tx *gorm.DB, orderID uint64) error {
+	return s.transition(ctx, tx, orderID, ReservationConfirmed, ReservationRestocked, func(q int) map[string]any {
+		return map[string]any{"available": gorm.Expr("available + ?", q)}
+	})
+}
+
 // Release 在订单取消 / 超时关闭时把预占 RESERVED → RELEASED，并 reserved -= n, available += n。
 func (s *Service) Release(ctx context.Context, tx *gorm.DB, orderID uint64) error {
 	return s.transition(ctx, tx, orderID, ReservationReserved, ReservationReleased, func(q int) map[string]any {
