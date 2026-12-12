@@ -76,7 +76,8 @@ type RabbitMQConfig struct {
 
 type AuthConfig struct {
 	// JWTSecret 是 HS256 签名密钥，只应通过 RT_AUTH_JWT_SECRET 注入。
-	JWTSecret string `yaml:"jwt_secret"`
+	JWTSecret string        `yaml:"jwt_secret"`
+	TokenTTL  time.Duration `yaml:"token_ttl"`
 }
 
 type OrderConfig struct {
@@ -119,7 +120,7 @@ func Default() Config {
 		},
 		Redis:    RedisConfig{Addr: "127.0.0.1:6379"},
 		RabbitMQ: RabbitMQConfig{URL: "amqp://rt:rt@127.0.0.1:5672/", ReconnectMin: 500 * time.Millisecond, ReconnectMax: 30 * time.Second},
-		Auth:     AuthConfig{JWTSecret: DevJWTSecret},
+		Auth:     AuthConfig{JWTSecret: DevJWTSecret, TokenTTL: time.Hour},
 		Order:    OrderConfig{PayTimeout: 15 * time.Minute, ExpiryScanInterval: 10 * time.Second, ExpiryBatchSize: 100},
 		Payment:  PaymentConfig{MockSecret: DevMockSecret},
 	}
@@ -171,6 +172,9 @@ func (c Config) Validate() error {
 	}
 	if len(c.Auth.JWTSecret) < 32 {
 		errs = append(errs, errors.New("auth.jwt_secret must be at least 32 bytes"))
+	}
+	if c.Auth.TokenTTL < time.Second {
+		errs = append(errs, errors.New("auth.token_ttl must be at least 1s"))
 	}
 	if len(c.Payment.MockSecret) < 32 {
 		errs = append(errs, errors.New("payment.mock_secret must be at least 32 bytes"))
@@ -259,6 +263,7 @@ func applyEnv(c *Config, lookup lookupFunc) error {
 	dur("RT_RABBITMQ_RECONNECT_MAX", &c.RabbitMQ.ReconnectMax)
 
 	str("RT_AUTH_JWT_SECRET", &c.Auth.JWTSecret)
+	dur("RT_AUTH_TOKEN_TTL", &c.Auth.TokenTTL)
 	dur("RT_ORDER_PAY_TIMEOUT", &c.Order.PayTimeout)
 	dur("RT_ORDER_EXPIRY_SCAN_INTERVAL", &c.Order.ExpiryScanInterval)
 	num("RT_ORDER_EXPIRY_BATCH_SIZE", &c.Order.ExpiryBatchSize)

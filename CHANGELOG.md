@@ -21,6 +21,7 @@
 - 订单取消（释放库存、关闭待支付支付单）、订单查询、库存查询
 - 发起支付与模拟支付渠道回调：HMAC 签名、`payment_callbacks` 去重、金额校验、迟到支付自动创建退款单
 - JWT（HS256）鉴权中间件：租户与用户只来自令牌
+- 注册和登录支持按租户编码查找账户、bcrypt 密码哈希和 HS256 令牌签发。新增 `RT_AUTH_TOKEN_TTL`（默认 1 小时）、单实例 IP 限流及使用登录令牌的跨租户集成测试。
 - `cmd/devtool`：造数据、签发令牌、模拟渠道回调（可重复投递）
 - 集成测试（真实 MySQL）：幂等重放、并发同键、防超卖、重复回调、取消与支付竞争、跨租户 404；CI 增加 MySQL 服务
 - 对账：`internal/reconcile` + `cmd/reconcile`，校验订单 / 支付 / 预占 / 库存 / 状态日志的一致性，结果写入 `reconciliation_runs` / `reconciliation_issues`；退出码 2 表示有 ERROR 级问题

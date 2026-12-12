@@ -21,6 +21,7 @@ func TestLoadPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("RT_LOG_LEVEL", "warn")
+	t.Setenv("RT_AUTH_TOKEN_TTL", "30m")
 	t.Setenv("RT_APP_SHUTDOWN_TIMEOUT", "3s")
 	t.Setenv("RT_ORDER_EXPIRY_SCAN_INTERVAL", "2s")
 	t.Setenv("RT_ORDER_EXPIRY_BATCH_SIZE", "7")
@@ -34,6 +35,9 @@ func TestLoadPrecedence(t *testing.T) {
 	}
 	if cfg.Log.Level != "warn" {
 		t.Errorf("env should override file: level=%q", cfg.Log.Level)
+	}
+	if cfg.Auth.TokenTTL != 30*time.Minute {
+		t.Errorf("token TTL=%v", cfg.Auth.TokenTTL)
 	}
 	if cfg.MySQL.MaxOpenConns != 5 {
 		t.Errorf("max_open_conns=%d", cfg.MySQL.MaxOpenConns)
@@ -73,6 +77,11 @@ func TestApplyEnvRejectsBadValues(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	cfg := Default()
+	cfg.Auth.TokenTTL = 0
+	if cfg.Validate() == nil {
+		t.Fatal("accepted zero token TTL")
+	}
+	cfg = Default()
 	cfg.Log.Format = "xml"
 	cfg.MySQL.DSN = ""
 	if err := cfg.Validate(); err == nil {

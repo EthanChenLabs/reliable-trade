@@ -1,7 +1,7 @@
 // Package tenant 在 context 中传递租户 ID，并为 GORM 提供强制的租户过滤条件。
 //
 // 规则见 docs/adr/0001-shared-table-multi-tenancy.md：
-//   - tenant_id 只能由鉴权中间件从 JWT 写入 context（WithID），业务代码不得从请求参数构造；
+//   - 交易接口通过鉴权中间件从 JWT 取租户。登录前只允许按租户编码查库取得 ID，不接受客户端指定 ID；
 //   - 仓储层通过 Scope / MustID 读取租户，取不到时返回 ErrMissing，不做无租户条件的查询；
 //   - 跨租户扫描只允许出现在以 SystemScan 开头命名的系统仓储方法中。
 package tenant
