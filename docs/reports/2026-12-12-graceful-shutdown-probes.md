@@ -60,16 +60,16 @@ readiness 失败只让 Service 不再把**新连接**分给该 Pod，客户端�
 
 处理：`health.Checker` 记录最近一次就绪检查的结果，新增中间件 `CloseWhenUnready`：未就绪（依赖失败或停机摘流）时给响应加 `Connection: close`，客户端在当前响应后重连，经 Service 落到就绪副本。不额外发起依赖检查。
 
-### 发现 2：Pod 与 MySQL 网络中断时，中断的事务在 MySQL 侧继续持有行锁（后续工作）
+### 发现 2：Pod 与 MySQL 网络中断时，中断的事务在 MySQL 侧继续持有行锁（已由 #28 修复）
 
 场景 7 中，故障 Pod 断网瞬间正在执行的事务在 MySQL 侧没有收到断开信号，会话和事务保持打开，持有热点 SKU 的 `inventories` 行锁。健康 Pod 上同一 SKU 的下单因此等锁，客户端 10 秒超时后返回 500（健康 Pod 共 30 次），worker 的关单事务等待 50 秒后报 `Lock wait timeout exceeded`。网络恢复后 MySQL 重传收到 RST，才回滚该事务并释放锁。如果网络一直不恢复，持锁时间取决于 MySQL 的 `net_write_timeout` / `wait_timeout`（默认 8 小时）和 TCP 重传超时。
 
-这不是退出流程的问题，不在 #10 范围内。建议单独处理：评估缩短 MySQL `wait_timeout` 并让连接池 `ConnMaxLifetime` 小于它、开启并调短服务端 TCP keepalive，以及在 Redis/MQ 故障演练（§06 第 6 行）中一并覆盖数据库网络分区。
+这不是退出流程的问题，不在 #10 范围内，已由 [PR #28](https://github.com/EthanChenLabs/reliable-trade/pull/28) 单独修复（会话级 `wait_timeout` 与 `innodb_lock_wait_timeout`，等锁超时返回 503），验证见 [2026-12-12-db-partition-row-locks.md](2026-12-12-db-partition-row-locks.md)。
 
 ### 其他观察
 
 - 单个 worker 在无负载时关单约 50 单/秒（每单独立事务、同一热点 SKU）。演练负载下约有 1 分钟的关单积压，停止负载后约 2 分钟清空。不影响正确性，压测时（#12）应记录关单延迟。
-- 数据库不可用时下单返回 500 `INTERNAL`。可考虑对连接类错误返回 503，便于客户端和网关区分可重试错误。
+- 数据库不可用时下单返回 500 `INTERNAL`。可考虑对连接类错误返回 503，便于客户端和网关区分可重试错误（PR #28 只把等锁超时和死锁改成了 503）。
 
 ## 本次代码改动
 
