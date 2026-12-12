@@ -61,7 +61,7 @@ func run() error {
 	deps.RegisterHealthChecks(checker)
 
 	engine := httpserver.NewEngine(cfg.App.Env, log)
-	checker.Register(engine)
+	checker.Register(engine, version)
 	api := engine.Group("/api/v1")
 	inv := inventory.New(deps)
 	ord := order.New(deps, inv.Service())

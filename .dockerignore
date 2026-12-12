@@ -1,10 +1,9 @@
-.git
-.github
-bin
-dist
-docs
-deploy
-tests
-*.md
-.env
-.env.*
+# 只发送编译输入，避免把本机配置、密钥和日志传给构建器。
+**
+!go.mod
+!go.sum
+!cmd/**/*.go
+!internal/**/*.go
+!migrations/*.go
+!migrations/*.sql
+!configs/config.example.yaml

@@ -34,7 +34,7 @@ reliable-trade/
 # 一键启动 MySQL、Redis、RabbitMQ，执行迁移，再启动 server 与 worker
 make up                       # 等价于 docker compose -f deploy/compose/docker-compose.yml up -d --build
 
-curl localhost:8080/healthz   # 存活：{"status":"ok"}
+curl localhost:8080/healthz   # 存活，含构建版本，例如 {"status":"ok","version":"dev"}
 curl localhost:8080/readyz    # 就绪：{"status":"ok","checks":{"mysql":"ok","rabbitmq":"ok","redis":"ok"}}
 
 make logs                     # 查看日志
@@ -140,6 +140,29 @@ go run ./cmd/reconcile -from 2026-12-10T00:00:00+08:00 -to 2026-12-11T00:00:00+0
 退出码 0 = 无 ERROR；2 = 有 ERROR 级问题（`-strict` 时 WARN 也算）；1 = 运行失败。检查项与处理建议见 [对账说明](docs/architecture/reconciliation.md)。
 
 > 版本进度见 [V0.2 里程碑](https://github.com/EthanChenLabs/reliable-trade/milestone/1)。
+
+## GHCR 镜像与版本核对
+
+[CI](.github/workflows/ci.yml) 在测试通过后构建 `linux/amd64` 镜像，记录解压后大小，并用 Trivy 报告 HIGH / CRITICAL 漏洞。扫描执行失败会阻止发布，发现漏洞仅报告。只有发布任务获得 `packages: write`，使用仓库的 `GITHUB_TOKEN` 推送已扫描的镜像。
+
+| 触发条件 | `ghcr.io/ethanchenlabs/reliable-trade` 标签及运行版本 |
+|---|---|
+| PR | 构建并扫描，不推送 |
+| 推送到 `main` | 完整的 Git 提交 SHA |
+| 推送正式版本标签 `v0.2.x` | 原样保留标签，如 `v0.2.1`，不覆盖同一提交的 SHA 镜像 |
+
+部署或回滚时，从发布任务的 Summary 复制带摘要的镜像地址 `ghcr.io/ethanchenlabs/reliable-trade@sha256:…`，确保拉取同一份镜像。默认入口为 `/app/server`，可指定 `/app/worker` 或 `/app/migrate`。私有包需要先用有读取权限的账号登录 GHCR。
+
+```bash
+# 在已发布的 main 提交上执行，也可将 version 换成已发布的 v0.2.x 标签
+version=$(git rev-parse HEAD)
+image=ghcr.io/ethanchenlabs/reliable-trade:$version
+docker pull "$image"
+docker image inspect --format '{{json .Config.Labels}}' "$image"
+curl -fsS localhost:8080/healthz  # 部署后核对 version，worker 查看日志中的 version
+```
+
+复现构建时，在同一提交上使用相同的 `VERSION` 和 CI 的 BuildKit 摘要，按工作流中的构建命令执行。Dockerfile 固定编译器、运行时和构建前端的摘要，Go 依赖由 `go.mod` 和 `go.sum` 锁定。CI 通过 `SOURCE_DATE_EPOCH=0` 和 `rewrite-timestamp=true` 统一时间戳，关闭随构建变化的 provenance。更新基础镜像时应同时更新对应摘要并重新扫描。
 
 ## 文档
 

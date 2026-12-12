@@ -3,6 +3,7 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ['v0.2.[0-9]', 'v0.2.[1-9][0-9]+']
   pull_request:
 
 permissions:
@@ -11,7 +12,12 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.image.outputs.ref }}
     services:
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
       mysql:
         image: mysql:8.4
         env:
@@ -33,12 +39,15 @@ jobs:
           --health-cmd="rabbitmq-diagnostics -q ping"
           --health-interval=5s --health-timeout=5s --health-retries=30
     env:
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
       # 集成测试（tests/integration）使用；未设置时自动跳过
       RT_TEST_MYSQL_DSN: "rt:rt@tcp(127.0.0.1:3306)/reliable_trade?parseTime=true&loc=UTC"
       # RabbitMQ 断线重连测试（internal/platform/mq）使用；未设置时自动跳过
       RT_TEST_RABBITMQ_URL: "amqp://rt:rt@127.0.0.1:5672/"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -50,3 +59,61 @@ jobs:
         run: go test -race ./...
       - name: build
         run: for c in server worker migrate devtool reconcile; do go build -o /dev/null ./cmd/$c; done
+
+      - name: Build linux/amd64 image
+        id: image
+        run: |
+          ref="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
+          docker buildx create --use --driver docker-container \
+            --driver-opt image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          docker buildx build --platform linux/amd64 --provenance=false \
+            --build-arg SOURCE_DATE_EPOCH=0 --build-arg VERSION="$VERSION" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$ref" --output type=docker,dest=image.tar,rewrite-timestamp=true .
+          docker load -i image.tar
+          size=$(docker image inspect --format '{{.Size}}' "$ref")
+          echo "$ref — $size bytes (uncompressed)" >> "$GITHUB_STEP_SUMMARY"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: Verify image startup and version
+        env:
+          REF: ${{ steps.image.outputs.ref }}
+        run: |
+          docker run --rm --network host --entrypoint /app/migrate "$REF" version
+          docker run -d --network host --name server "$REF"
+          trap 'docker logs server; docker stop server' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/healthz \
+            | jq -e --arg v "$VERSION" '.status == "ok" and .version == $v'
+          curl -fsS http://127.0.0.1:8080/readyz
+      - name: Report HIGH and CRITICAL vulnerabilities (Trivy 0.77.0)
+        run: |
+          docker run --rm -v "$PWD/image.tar:/image.tar:ro" \
+            aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 0 --no-progress
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name == 'push'
+        with:
+          name: image
+          path: image.tar
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: image
+      - name: Push scanned image to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF: ${{ needs.test.outputs.ref }}
+        run: |
+          docker load -i image.tar
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$REF"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$REF" >> "$GITHUB_STEP_SUMMARY"
