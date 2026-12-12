@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: trade-config
+data:
+  RT_APP_ENV: "test"
+  RT_APP_SHUTDOWN_TIMEOUT: "20s"
+  RT_APP_DRAIN_DELAY: "3s"
+  RT_REDIS_ADDR: "redis:6379"
+  RT_MYSQL_MAX_OPEN_CONNS: "10"
+  RT_MYSQL_MAX_IDLE_CONNS: "5"
+  RT_LOG_FORMAT: "json"
+  RT_ORDER_PAY_TIMEOUT: "15m"
+  RT_ORDER_EXPIRY_SCAN_INTERVAL: "10s"
+  RT_PAYMENT_MOCK_REFUND_RESULT: "SUCCESS"

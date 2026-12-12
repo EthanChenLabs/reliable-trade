@@ -17,6 +17,8 @@ import (
 	"github.com/EthanChenLabs/reliable-trade/internal/order"
 	"github.com/EthanChenLabs/reliable-trade/internal/payment"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/config"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/health"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/httpserver"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/logger"
 )
 
@@ -31,6 +33,7 @@ func main() {
 
 func run() error {
 	configPath := flag.String("config", "", "配置文件路径（也可用 RT_CONFIG）")
+	healthAddr := flag.String("health-addr", "", "仅监听健康探针的地址，默认关闭")
 	flag.Parse()
 
 	cfg, err := config.Load(*configPath)
@@ -61,6 +64,24 @@ func run() error {
 	work, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelWork()
 	var wg sync.WaitGroup
+	var probeErr error
+	if *healthAddr != "" {
+		checker := health.New(2 * time.Second)
+		deps.RegisterHealthChecks(checker)
+		engine := httpserver.NewEngine(cfg.App.Env, log)
+		checker.Register(engine, version)
+		httpCfg := cfg.HTTP
+		httpCfg.Addr = *healthAddr
+		probes := httpserver.New(httpCfg, engine, log)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := probes.Run(ctx, cfg.App.ShutdownTimeout); err != nil {
+				probeErr = fmt.Errorf("worker probes: %w", err)
+				stop() // 探针监听失败时停止调度，等待当前批次退出。
+			}
+		}()
+	}
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
@@ -77,12 +98,13 @@ func run() error {
 	log.Info("worker started")
 
 	<-ctx.Done()
-	log.Info("shutdown signal received, waiting for in-flight jobs", "timeout", cfg.App.ShutdownTimeout.String())
+	log.Info("waiting for in-flight jobs", "timeout", cfg.App.ShutdownTimeout.String())
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
 	select {
 	case <-done:
 		log.Info("worker stopped")
+		return probeErr
 	case <-time.After(cfg.App.ShutdownTimeout):
 		cancelWork()
 		log.Warn("worker shutdown timed out")

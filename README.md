@@ -22,6 +22,7 @@ reliable-trade/
 ├── migrations/        # golang-migrate SQL 迁移（MySQL 8.4，tenant_id 共享表）
 ├── configs/           # 示例配置
 ├── deploy/compose/    # 本地 Docker Compose
+├── deploy/k8s/        # 单节点 K3s 实验环境
 ├── tests/integration/ # 集成测试（真实 MySQL；设置 RT_TEST_MYSQL_DSN 后运行）
 └── docs/              # 规划、架构（状态机、ER 图）、ADR
 ```
@@ -166,6 +167,7 @@ curl -fsS localhost:8080/healthz  # 部署后核对 version，worker 查看日�
 
 ## 文档
 
+- [单节点 K3s 部署与验证](deploy/k8s/README.md)
 - [项目规划](docs/reliable-trade-plan.md)
 - [开发计划](docs/development-plan.md)
 - [核心状态机](docs/architecture/state-machines.md)
