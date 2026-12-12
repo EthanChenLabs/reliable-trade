@@ -53,6 +53,8 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: test -z "$(gofmt -l cmd internal migrations tests)" || (gofmt -l cmd internal migrations tests; exit 1)
+      - name: Check K3s deployment script
+        run: bash -n deploy/k8s/deploy.sh
       - name: vet
         run: go vet ./...
       - name: test (unit + integration)
@@ -81,10 +83,13 @@ jobs:
         run: |
           docker run --rm --network host --entrypoint /app/migrate "$REF" version
           docker run -d --network host --name server "$REF"
-          trap 'docker logs server; docker stop server' EXIT
-          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/healthz \
-            | jq -e --arg v "$VERSION" '.status == "ok" and .version == $v'
-          curl -fsS http://127.0.0.1:8080/readyz
+          trap 'docker logs server; docker logs worker; docker stop server worker' EXIT
+          docker run -d --network host --name worker --entrypoint /app/worker "$REF" -health-addr=127.0.0.1:8081
+          for port in 8080 8081; do
+            curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "http://127.0.0.1:$port/healthz" \
+              | jq -e --arg v "$VERSION" '.status == "ok" and .version == $v'
+            curl -fsS "http://127.0.0.1:$port/readyz" | jq -e '.status == "ok"'
+          done
       - name: Report HIGH and CRITICAL vulnerabilities (Trivy 0.77.0)
         run: |
           docker run --rm -v "$PWD/image.tar:/image.tar:ro" \

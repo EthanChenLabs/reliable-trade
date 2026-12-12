@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: server
+spec:
+  replicas: 2
+  minReadySeconds: 5
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: trade-server}
+  template:
+    metadata:
+      labels: {app: trade-server}
+    spec:
+      automountServiceAccountToken: false
+      serviceAccountName: trade
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      terminationGracePeriodSeconds: 35
+      containers:
+        - name: server
+          image: ghcr.io/ethanchenlabs/reliable-trade:dev
+          imagePullPolicy: IfNotPresent
+          command: ["/app/server"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          ports:
+            - {name: http, containerPort: 8080}
+          envFrom:
+            - configMapRef: {name: trade-config}
+          env:
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: trade-secrets, key: MYSQL_PASSWORD}
+            - name: RT_MYSQL_DSN
+              value: "rt:$(MYSQL_PASSWORD)@tcp(mysql:3306)/reliable_trade?parseTime=true&loc=UTC&charset=utf8mb4&collation=utf8mb4_0900_ai_ci"
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom:
+                secretKeyRef: {name: trade-secrets, key: RABBITMQ_DEFAULT_PASS}
+            - name: RT_RABBITMQ_URL
+              value: "amqp://rt:$(RABBITMQ_DEFAULT_PASS)@rabbitmq:5672/"
+            - name: RT_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: trade-secrets, key: RT_REDIS_PASSWORD}
+            - name: RT_AUTH_JWT_SECRET
+              valueFrom:
+                secretKeyRef: {name: trade-secrets, key: RT_AUTH_JWT_SECRET}
+            - name: RT_PAYMENT_MOCK_SECRET
+              valueFrom:
+                secretKeyRef: {name: trade-secrets, key: RT_PAYMENT_MOCK_SECRET}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 45
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep: {seconds: 3}
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}

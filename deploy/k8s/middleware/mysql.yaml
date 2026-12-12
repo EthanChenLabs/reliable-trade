@@ -1,0 +1,60 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+spec:
+  clusterIP: None
+  selector: {app: trade-mysql}
+  ports:
+    - {name: mysql, port: 3306, targetPort: mysql}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+spec:
+  serviceName: mysql
+  replicas: 1
+  selector:
+    matchLabels: {app: trade-mysql}
+  template:
+    metadata:
+      labels: {app: trade-mysql}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mysql
+          image: mysql:8.4
+          ports:
+            - {name: mysql, containerPort: 3306}
+          args:
+            - --character-set-server=utf8mb4
+            - --collation-server=utf8mb4_0900_ai_ci
+            - --transaction-isolation=READ-COMMITTED
+          env:
+            - {name: MYSQL_DATABASE, value: reliable_trade}
+            - {name: MYSQL_USER, value: rt}
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: trade-secrets, key: MYSQL_ROOT_PASSWORD}
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: trade-secrets, key: MYSQL_PASSWORD}
+          readinessProbe:
+            exec:
+              command: ["sh", "-ec", "MYSQL_PWD=$MYSQL_PASSWORD mysql -h 127.0.0.1 -u rt reliable_trade -e 'SELECT 1'"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/mysql, subPath: mysql}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests: {storage: 2Gi}

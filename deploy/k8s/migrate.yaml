@@ -1,0 +1,39 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: trade-migrate-
+  labels: {app: trade-migrate}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: {app: trade-migrate}
+    spec:
+      automountServiceAccountToken: false
+      serviceAccountName: trade
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: ghcr.io/ethanchenlabs/reliable-trade:dev
+          imagePullPolicy: IfNotPresent
+          command: ["/app/migrate", "up"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          env:
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: trade-secrets, key: MYSQL_PASSWORD}
+            - name: RT_MYSQL_DSN
+              value: "rt:$(MYSQL_PASSWORD)@tcp(mysql:3306)/reliable_trade?parseTime=true&loc=UTC&charset=utf8mb4&collation=utf8mb4_0900_ai_ci"
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
