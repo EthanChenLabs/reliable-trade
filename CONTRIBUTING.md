@@ -2,16 +2,57 @@
 
 感谢你对 reliable-trade 的关注！
 
-## 如何贡献
+## 开发流程
 
-1. Fork 本仓库并新建分支
-2. 提交修改，并写清楚提交说明
-3. 发起 Pull Request
+`main` 始终保持可用，**不直接向 `main` 提交**。每项改动都走「分支 → PR → 合并」：
+
+1. **从最新 `main` 拉分支**：一项任务一个分支（如 `feat/timeout-close`、`fix/mq-reconnect`；云端会话的分支名形如 `claude/...`）。
+   ```bash
+   git switch main && git pull
+   git switch -c feat/xxx
+   ```
+2. **开发并自测**：提交前至少跑通与 CI 相同的检查。
+   ```bash
+   make fmt && make vet
+   make test                 # 单元测试
+   make test-integration     # 涉及数据库 / MQ 时（需先 make up）
+   ```
+3. **推送分支并发起 PR**：PR 描述写清改了什么、为什么、怎么验证的。
+4. **评审与 CI**：CI（gofmt、vet、`go test -race`、编译全部 `cmd/`）通过、维护者评审确认后再合并。
+5. **合并后删除分支**，下一项任务重新从最新 `main` 开始。
+
+### Issue 与 PR 的关系
+
+- **里程碑任务**（如 [V0.2](https://github.com/EthanChenLabs/reliable-trade/milestone/1)）：在 PR 描述里写 `Closes #N`，合并后 issue 自动关闭。
+- **开发中顺手发现的小 bug**：直接开 PR 修复，不必先建 issue；在 PR 描述里说明现象和原因即可。
+
+### 提交说明
+
+采用 `类型(范围): 简述` 的格式，简述用中文，例如：
+
+```
+feat: 下单事务、库存预扣、幂等键与模拟支付回调
+fix(mq): RabbitMQ 断线后自动重连，/readyz 随之恢复
+docs: 核心状态机、ER 图与 ADR 0001
+```
+
+常用类型：`feat` 新功能、`fix` 修复、`docs` 文档、`test` 测试、`refactor` 重构、`chore` 杂项。涉及架构取舍的改动，在 `docs/adr/` 补一篇 ADR。
+
+## 本地运行最新代码
+
+PR 合并后，本机同步并重新编译：
+
+```bash
+git switch main && git pull
+go build -o bin/ ./cmd/...      # 编译全部命令到 bin/（Windows 下生成 .exe）
+go run ./cmd/migrate up         # 有新迁移时执行
+```
+
+以下文件只在本机使用，**不提交到仓库**（已加入 `.gitignore`）：
+
+- `dev-env.ps1`：本机环境变量（`RT_*` 配置、密钥等）
+- `deploy/compose/docker-compose.local.yml`：本机 Compose 覆盖
 
 ## 问题反馈
 
-（待补充）
-
-## 代码规范
-
-（待补充）
+在 GitHub Issues 中描述现象、复现步骤和期望结果；与里程碑相关的请打上对应标签（如 `area:交易`、`area:部署`）。
