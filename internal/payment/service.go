@@ -100,11 +100,37 @@ func (s *Service) HandlePaymentCallback(ctx context.Context, db *gorm.DB, raw []
 		(n.Result != mockchannel.ResultSuccess && n.Result != mockchannel.ResultFailed) {
 		return CallbackOutcome{}, ErrInvalidCallback
 	}
-	log := logger.FromContext(ctx).With("payment_no", n.PaymentNo, "channel_txn_id", n.ChannelTxnID, "result", n.Result)
+	return s.recordCallback(ctx, db, raw, KindPayment, n.PaymentNo, n.ChannelTxnID, func(tx *gorm.DB, rec *Callback) (CallbackOutcome, error) {
+		p, err := s.WithTenantFromPayment(ctx, tx, n.PaymentNo)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return CallbackOutcome{Result: CallbackRejected, Reason: "unknown_payment"}, nil
+		}
+		if err != nil {
+			return CallbackOutcome{}, err
+		}
+		rec.TenantID = &p.TenantID
+		tctx := tenant.WithID(ctx, tenant.ID(p.TenantID))
+
+		o, err := s.orders.LockByID(tctx, tx, p.OrderID)
+		if err != nil {
+			return CallbackOutcome{}, fmt.Errorf("lock order %d of payment %s: %w", p.OrderID, p.PaymentNo, err)
+		}
+		if err := tx.Scopes(tenant.Scope(tctx)).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", p.ID).Take(&p).Error; err != nil {
+			return CallbackOutcome{}, err
+		}
+		return s.apply(tctx, tx, &p, &o, n)
+	})
+}
+
+// recordCallback 将去重、业务状态迁移和处理结果一起提交。内部错误回滚去重行，允许重投。
+func (s *Service) recordCallback(ctx context.Context, db *gorm.DB, raw []byte, kind, ref, txn string,
+	apply func(*gorm.DB, *Callback) (CallbackOutcome, error)) (CallbackOutcome, error) {
+	log := logger.FromContext(ctx).With("kind", kind, "ref_no", ref, "channel_txn_id", txn)
 	var out CallbackOutcome
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := s.now()
-		rec := Callback{Channel: mockchannel.Channel, ChannelTxnID: n.ChannelTxnID, Kind: KindPayment, RefNo: n.PaymentNo,
+		rec := Callback{Channel: mockchannel.Channel, ChannelTxnID: txn, Kind: kind, RefNo: ref,
 			Payload: string(raw), Result: CallbackApplied, ReceivedAt: now, CreatedAt: now, UpdatedAt: now}
 		if err := tx.Create(&rec).Error; err != nil {
 			if database.IsDuplicateKey(err) {
@@ -112,42 +138,24 @@ func (s *Service) HandlePaymentCallback(ctx context.Context, db *gorm.DB, raw []
 			}
 			return err
 		}
-
-		p, err := s.WithTenantFromPayment(ctx, tx, n.PaymentNo)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			out = CallbackOutcome{Result: CallbackRejected, Reason: "unknown_payment"}
-			return tx.Model(&rec).Update("result", out.Result).Error
-		}
+		var err error
+		out, err = apply(tx, &rec)
 		if err != nil {
 			return err
 		}
-		tctx := tenant.WithID(ctx, tenant.ID(p.TenantID))
-
-		o, err := s.orders.LockByID(tctx, tx, p.OrderID)
-		if err != nil {
-			return fmt.Errorf("lock order %d of payment %s: %w", p.OrderID, p.PaymentNo, err)
-		}
-		if err := tx.Scopes(tenant.Scope(tctx)).Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ?", p.ID).Take(&p).Error; err != nil {
-			return err
-		}
-		out, err = s.apply(tctx, tx, &p, &o, n)
-		if err != nil {
-			return err
-		}
-		return tx.Model(&rec).Updates(map[string]any{"result": out.Result, "tenant_id": p.TenantID}).Error
+		return tx.Model(&rec).Updates(map[string]any{"result": out.Result, "tenant_id": rec.TenantID}).Error
 	})
 	if errors.Is(err, errDuplicateCallback) {
-		log.Info("payment callback duplicate, ignored")
+		log.Info("duplicate callback ignored")
 		return CallbackOutcome{Result: CallbackDuplicate}, nil
 	}
 	if err != nil {
 		return CallbackOutcome{}, err
 	}
 	if out.Result == CallbackRejected {
-		log.Warn("payment callback rejected", "reason", out.Reason)
+		log.Warn("callback rejected", "reason", out.Reason)
 	} else {
-		log.Info("payment callback applied", "reason", out.Reason)
+		log.Info("callback applied", "reason", out.Reason)
 	}
 	return out, nil
 }
@@ -214,7 +222,6 @@ func (s *Service) apply(ctx context.Context, tx *gorm.DB, p *Payment, o *order.O
 }
 
 // createLatePaymentRefund 创建迟到支付的退款单。幂等键 LATE_PAYMENT:<payment_no> 保证一笔支付最多一张自动退款单。
-// 退款单向渠道的提交与退款回调在后续版本实现（见计划 §09）。
 func (s *Service) createLatePaymentRefund(ctx context.Context, tx *gorm.DB, p *Payment) (string, error) {
 	now := s.now()
 	r := Refund{TenantID: p.TenantID, RefundNo: order.NewNo("R"), IdempotencyKey: "LATE_PAYMENT:" + p.PaymentNo,

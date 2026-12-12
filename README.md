@@ -10,7 +10,7 @@ High-reliability transaction system built with Go and Kubernetes.
 reliable-trade/
 ├── cmd/
 │   ├── server/        # HTTP API 入口（Gin）
-│   ├── worker/        # 后台任务入口（订单超时关闭、释放预占）
+│   ├── worker/        # 后台任务入口（订单超时关闭、模拟退款）
 │   ├── migrate/       # 数据库迁移（迁移文件内嵌在二进制中）
 │   ├── devtool/       # 本地联调：造数据、签发 JWT、模拟支付渠道回调
 │   └── reconcile/     # 对账脚本（只读；订单 / 支付 / 库存一致性）
@@ -105,9 +105,29 @@ go run ./cmd/devtool mockpay -payment <payment_no> -amount 3980 -repeat 3
 
 下单时由 server 按 `RT_ORDER_PAY_TIMEOUT`（默认 `15m`）写入支付截止时间。worker 启动后立即扫描到期的待支付订单，每批最多 `RT_ORDER_EXPIRY_BATCH_SIZE`（默认 100）单，扫完一轮后等待 `RT_ORDER_EXPIRY_SCAN_INTERVAL`（默认 `10s`）。修改支付时限只影响新订单。
 
-每笔关单在同一事务里将订单和待支付单转为 `CLOSED`、释放库存并记录 `TIMEOUT`。如果支付成功回调先完成，订单保持 `PAID`。如果关单先完成，迟到的成功回调只创建一张待执行的全额退款单。实际退款执行见 [#6](https://github.com/EthanChenLabs/reliable-trade/issues/6)。
+每笔关单在同一事务里将订单和待支付单转为 `CLOSED`、释放库存并记录 `TIMEOUT`。如果支付成功回调先完成，订单保持 `PAID`。如果关单先完成，迟到的成功回调会创建一张全额退款单，worker 自动执行模拟退款。
 
 本地联调可在启动 server 前设 `RT_ORDER_PAY_TIMEOUT=30s`，启动 worker 前设 `RT_ORDER_EXPIRY_SCAN_INTERVAL=1s`。下单并发起支付，暂不发送回调。到期后查询订单和库存，确认状态为 `CLOSED` 且预占已释放。
+
+## 模拟全额退款
+
+升级已有环境时先执行 `go run ./cmd/migrate up`，再启动新版 server 和 worker。迁移 000008 会让历史待退款单进入扫描范围。以下示例使用上面已成功支付的 3980 分订单。
+
+```bash
+# 将 <order_no> 替换为订单号。只允许空请求体，金额取自原支付单。
+curl -s -X POST localhost:8080/api/v1/orders/<order_no>/refunds \
+  -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: demo-refund-0001'
+```
+
+首次申请返回 201 和 `refund_no`。同一租户、同一订单用原键重放会返回 200 和当前退款状态。换订单复用键返回 422。其他用户或租户访问返回 404。用户退款成功后，订单和支付单变为 `REFUNDED`，库存回补一次。迟到支付退款只更新支付单和退款单。
+
+worker 每 2 秒最多扫描 100 单，进程内模拟渠道默认返回签名成功通知。用 `RT_PAYMENT_MOCK_REFUND_RESULT=FAILED` 启动 worker 可演练失败。首次和第二次失败分别等待 5 秒、10 秒，第三次失败后停止重试。用户订单恢复 `PAID`，可用新键重新申请。迟到支付退款耗尽重试后，对账会报 `REFUND_FAILED`。
+
+手工测试时，在申请前暂停 worker，再用返回的退款号调用 `POST /api/v1/refunds/callbacks/mock`。以下命令发送同一份签名通知三次，预期一次 `APPLIED`、两次 `DUPLICATE`。只在模拟环境使用。
+
+```bash
+go run ./cmd/devtool mockrefund -refund <refund_no> -amount 3980 -attempt 1 -repeat 3
+```
 
 ## 对账
 

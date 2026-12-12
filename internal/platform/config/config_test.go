@@ -13,6 +13,18 @@ func TestDefaultIsValid(t *testing.T) {
 	}
 }
 
+func TestMockRefundResult(t *testing.T) {
+	t.Setenv("RT_PAYMENT_MOCK_REFUND_RESULT", "FAILED")
+	cfg, err := Load("")
+	if err != nil || cfg.Payment.MockRefundResult != "FAILED" {
+		t.Fatalf("result=%q err=%v", cfg.Payment.MockRefundResult, err)
+	}
+	cfg.Payment.MockRefundResult = "UNKNOWN"
+	if cfg.Validate() == nil {
+		t.Fatal("accepted unsupported mock result")
+	}
+}
+
 func TestLoadPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")

@@ -2,7 +2,7 @@
 
 > 状态：v0.2（2026-12-11）· 对应计划 §03 MVP 范围、§04 V0.1a/V0.1b、§06 验收场景
 > 已实现订单创建、取消、超时关闭、关联支付单关闭、支付成功 / 失败回调、迟到支付自动建退款单（第 7 节列出实现细节）。
-> 退款提交与退款回调待实现。实现时如有偏离，先改本文或记录 ADR。
+> 退款仅支持模拟渠道全额退款。实现时如有偏离，先改本文或记录 ADR。
 
 ## 1. 通用约定
 
@@ -92,13 +92,16 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING: 创建退款单（幂等键）
-    PENDING --> SUCCEEDED: 渠道回调 success
-    PENDING --> FAILED: 渠道回调 failed
+    PENDING --> PROCESSING: worker 领取
+    PROCESSING --> PENDING: 明确失败，退避后重试
+    PROCESSING --> SUCCEEDED: 渠道回调 success
+    PROCESSING --> FAILED: 第三次明确失败
+    PENDING --> SUCCEEDED: 成功通知先于领取记录
     SUCCEEDED --> [*]
     FAILED --> [*]
 ```
 
-退款单 `SUCCEEDED` 时同事务：支付单 → `REFUNDED`，订单 `REFUNDING` → `REFUNDED`（迟到支付场景订单保持 `CANCELLED`/`CLOSED`），预占 `CONFIRMED` → `RESTOCKED` 并回补可用库存。
+退款单成功时同事务将支付单改为 `REFUNDED`。用户退款同时将订单从 `REFUNDING` 改为 `REFUNDED`，预占从 `CONFIRMED` 改为 `RESTOCKED` 并回补库存。迟到支付只改退款单和支付单，不改变订单与库存。用户退款最终失败时订单恢复 `PAID`。
 
 ## 4. 库存预占（inventory_reservations.status）
 
@@ -165,9 +168,9 @@ sequenceDiagram
 | 约定 | 说明 |
 |---|---|
 | 幂等键 | `Idempotency-Key` 头必填（8–64 位 `[A-Za-z0-9_.:-]`）。订单行先插入以"占住"键，并发相同请求在唯一索引上等待，第一个提交后其余读取已有订单返回 `200` + `Idempotent-Replayed: true`。`orders.request_hash` 存规范化请求（SKU 合并排序）的 SHA-256，同键不同请求（或不同用户）返回 `422 IDEMPOTENCY_KEY_REUSED`。下单失败整单回滚，键不被占用，可原样重试 |
-| 加锁顺序 | 订单 → 支付单 → 预占 / 库存（按 `product_id` 升序）。回调先用 `payment_no` 无锁反查租户与订单，再按此顺序加锁，避免与取消死锁 |
+| 加锁顺序 | 订单 → 支付单 → 退款单（若有）→ 预占 / 库存（按 `product_id` 升序）。回调先用 `payment_no` 或 `refund_no` 无锁反查租户与订单，再按此顺序加锁 |
 | 超时关单 | worker 按 `(expires_at, id)` 翻页，逐单恢复租户上下文、按主键锁定并复核状态与截止时间。同事务关闭待支付单、释放预占、写 `TIMEOUT` 日志。支付单沿用订单截止时间。单笔失败下一轮重试，收到 SIGTERM 后只处理当前批次，最长等待 `app.shutdown_timeout` |
-| 回调去重 | `payment_callbacks` 插入与状态迁移在**同一事务**：崩溃时一起回滚，渠道重投会被重新处理，不会出现"已去重但未处理"。签名错误 `401`、报文错误 `400`（渠道会重试），其余一律 `200`，结果写在 `result` |
+| 回调去重 | `payment_callbacks` 插入与状态迁移在同一事务，失败时一起回滚。签名错误返回 `401`，报文错误返回 `400`，退款单尚不可见返回 `503`，渠道可用原流水重投。业务处理完成返回 `200` 和 `result` |
 | 拒绝的回调 | 金额 / 币种不一致、未知 `payment_no`、`FAILED` 或 `SUCCEEDED` 支付单再收到 success：记 `REJECTED`、不迁移状态，留给对账 |
 | 迟到支付 | `CLOSED` 支付单，或 `PENDING` 支付单但订单已非 `PENDING_PAYMENT`：支付单记 `SUCCEEDED`，订单不变，创建 `LATE_PAYMENT` 退款单（幂等键 `LATE_PAYMENT:<payment_no>`） |
 | 发起支付 | 锁订单后检查 `PENDING_PAYMENT` 且未过 `expires_at`（`409 ORDER_EXPIRED`）；已有 `PENDING` 支付单直接返回 |

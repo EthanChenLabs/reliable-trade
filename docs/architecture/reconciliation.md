@@ -35,7 +35,9 @@
 | `PAYMENT_NOT_APPLIED` | ERROR | 订单待支付时不能有 `SUCCEEDED` 支付单 | payment_no | 回调只提交了一半；按渠道事实补迁移 |
 | `PAID_WITHOUT_PAYMENT` | ERROR | 已支付 / 退款中订单要有 `SUCCEEDED` 支付单；已退款订单要有 `REFUNDED` 支付单 | order_no | 手工改单 |
 | `LATE_PAYMENT_NO_REFUND` | ERROR | 迟到或重复的成功支付必须有 `LATE_PAYMENT` 退款单 | payment_no | 资金风险，优先处理 |
-| `LATE_PAYMENT` | WARN | 迟到或重复的成功支付，已建退款单（detail 带 `refund_no`、`refund_status`） | payment_no | 退款执行上线前会一直存在，用于跟踪 |
+| `LATE_PAYMENT` | WARN | 迟到或重复的成功支付，退款未完成 | payment_no | 检查 worker 和退款进度，成功后告警消失 |
+| `REFUND_MISMATCH` | ERROR | 退款金额、归属、状态或数量与订单及支付不一致 | refund_no / payment_no / order_no | 查看 detail.reason，核对支付、退款与订单状态 |
+| `REFUND_FAILED` | ERROR | 迟到支付退款已耗尽重试 | refund_no | 核查渠道结果，人工跟进 |
 | `ORDER_OVERDUE` | WARN | 超过支付截止 + grace 仍为 `PENDING_PAYMENT` | order_no | 检查 worker 是否运行、扫描积压和关单错误日志 |
 | `CALLBACK_REJECTED` | WARN | 窗口内被拒的渠道回调（金额不符、未知支付单等），detail 带原始报文 | payment_no | 未知支付单的回调 `tenant_id = 0`，只在全租户运行时出现 |
 

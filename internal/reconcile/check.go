@@ -49,9 +49,10 @@ type orderData struct {
 	ItemCount int
 	ItemSum   int64
 
-	Reservations []reservationRow
-	Payments     []paymentRow
-	LastLog      *string // 最近一条 order_status_logs.to_status；nil = 没有日志
+	Reservations  []reservationRow
+	Payments      []paymentRow
+	OrphanRefunds []string
+	LastLog       *string // 最近一条 order_status_logs.to_status；nil = 没有日志
 }
 
 type reservationRow struct {
@@ -137,6 +138,54 @@ func checkOrder(o orderData, now time.Time, overdueGrace time.Duration) []Issue 
 
 	// 5. 支付单。
 	out = append(out, checkPayments(o)...)
+	out = append(out, checkRefunds(o)...)
+	return out
+}
+
+// checkRefunds 仅支持全额退款。可以有历史失败单，但一笔支付最多有一笔在途或成功的退款。
+func checkRefunds(o orderData) []Issue {
+	var out []Issue
+	add := func(typ, ref, reason string) {
+		out = append(out, Issue{Type: typ, Severity: SeverityError, RefNo: ref, Detail: map[string]any{"order_no": o.OrderNo, "reason": reason}})
+	}
+	for _, no := range o.OrphanRefunds {
+		add(TypeRefundMismatch, no, "missing_payment")
+	}
+	userActive, userSucceeded := 0, 0
+	for _, p := range o.Payments {
+		active, succeeded := 0, 0
+		for _, r := range p.Refunds {
+			user := r.Reason == "USER_REQUEST"
+			if r.Amount != p.Amount || (!user && r.Reason != refundReasonLatePayment) {
+				add(TypeRefundMismatch, r.RefundNo, "amount_or_reason")
+			}
+			switch r.Status {
+			case "PENDING", "PROCESSING":
+				active++
+				if user {
+					userActive++
+				}
+			case "SUCCEEDED":
+				succeeded++
+				if user {
+					userSucceeded++
+				}
+			case "FAILED":
+				if r.Reason == refundReasonLatePayment {
+					add(TypeRefundFailed, r.RefundNo, "late_payment_not_refunded")
+				}
+			default:
+				add(TypeRefundMismatch, r.RefundNo, "unknown_status")
+			}
+		}
+		if active+succeeded > 1 || (p.Status == payRefunded) != (succeeded == 1) ||
+			(len(p.Refunds) > 0 && p.Status != paySucceeded && p.Status != payRefunded) {
+			add(TypeRefundMismatch, p.PaymentNo, "payment_state")
+		}
+	}
+	if userActive > 1 || userSucceeded > 1 || (o.Status == orderRefunding) != (userActive == 1) || (o.Status == orderRefunded) != (userSucceeded == 1) {
+		add(TypeRefundMismatch, o.OrderNo, "order_state")
+	}
 	return out
 }
 
@@ -223,6 +272,9 @@ func checkPayments(o orderData) []Issue {
 		if refund == nil {
 			add(TypeLatePaymentNoRefund, SeverityError, p.PaymentNo, map[string]any{"amount": p.Amount})
 			continue
+		}
+		if refund.Status == "FAILED" {
+			continue // checkRefunds 已报告需要人工处理的 REFUND_FAILED。
 		}
 		add(TypeLatePayment, SeverityWarn, p.PaymentNo, map[string]any{
 			"amount": p.Amount, "refund_no": refund.RefundNo, "refund_status": refund.Status})

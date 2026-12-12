@@ -3,6 +3,7 @@
 //	devtool seed                                   创建演示租户、用户、商品与库存（可重复执行）
 //	devtool token  -tenant 1 -user 1 [-ttl 24h]    仅限本地调试，绕过登录直接签发 JWT
 //	devtool mockpay -payment P... -amount 1990 [-result SUCCESS|FAILED] [-txn T...] [-repeat 3]
+//	devtool mockrefund -refund R... -amount 1990 [-attempt 1] [-result SUCCESS|FAILED] [-repeat 3]
 //	                                               以模拟渠道身份发送签名回调，-repeat 演示重复投递
 //
 // 读取与 server 相同的配置（-config / RT_CONFIG / RT_* 环境变量）。
@@ -38,7 +39,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: devtool seed | token | mockpay  (-h for flags)")
+		return errors.New("usage: devtool seed | token | mockpay | mockrefund  (-h for flags)")
 	}
 	cmd, args := args[0], args[1:]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -71,9 +72,15 @@ func run(args []string) error {
 		}
 		fmt.Println(tok)
 		return nil
-	case "mockpay":
-		url := fs.String("url", "http://127.0.0.1:8080/api/v1/payments/callbacks/mock", "callback endpoint")
-		pno := fs.String("payment", "", "payment_no (required)")
+	case "mockpay", "mockrefund":
+		kind := "payment"
+		var attempt int
+		if cmd == "mockrefund" {
+			kind = "refund"
+			fs.IntVar(&attempt, "attempt", 1, "refund attempt number")
+		}
+		url := fs.String("url", "http://127.0.0.1:8080/api/v1/"+kind+"s/callbacks/mock", "callback endpoint")
+		pno := fs.String(kind, "", kind+"_no (required)")
 		amount := fs.Int64("amount", 0, "amount in cents (required)")
 		currency := fs.String("currency", "CNY", "currency")
 		result := fs.String("result", mockchannel.ResultSuccess, "SUCCESS | FAILED")
@@ -81,7 +88,7 @@ func run(args []string) error {
 		repeat := fs.Int("repeat", 1, "deliver the same notification N times")
 		_ = fs.Parse(args)
 		if *pno == "" || *amount <= 0 {
-			return errors.New("mockpay: -payment and -amount are required")
+			return fmt.Errorf("%s: -%s and -amount are required", cmd, kind)
 		}
 		cfg, err := config.Load(*configPath)
 		if err != nil {
@@ -92,10 +99,20 @@ func run(args []string) error {
 			_, _ = rand.Read(b)
 			*txn = "MOCKTXN" + strings.ToUpper(hex.EncodeToString(b))
 		}
-		body, sig := mockchannel.Encode(cfg.Payment.MockSecret, mockchannel.PaymentNotification{
-			PaymentNo: *pno, ChannelTxnID: *txn, Result: strings.ToUpper(*result), Amount: *amount, Currency: *currency})
+		var body []byte
+		var sig string
+		if cmd == "mockrefund" {
+			body, sig = mockchannel.EncodeRefund(cfg.Payment.MockSecret, mockchannel.RefundNotification{
+				RefundNo: *pno, Attempt: attempt, ChannelTxnID: *txn, Result: strings.ToUpper(*result), Amount: *amount, Currency: *currency})
+		} else {
+			body, sig = mockchannel.Encode(cfg.Payment.MockSecret, mockchannel.PaymentNotification{
+				PaymentNo: *pno, ChannelTxnID: *txn, Result: strings.ToUpper(*result), Amount: *amount, Currency: *currency})
+		}
 		for i := 1; i <= *repeat; i++ {
-			req, _ := http.NewRequest(http.MethodPost, *url, bytes.NewReader(body))
+			req, err := http.NewRequest(http.MethodPost, *url, bytes.NewReader(body))
+			if err != nil {
+				return err
+			}
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set(mockchannel.SignatureHeader, sig)
 			resp, err := http.DefaultClient.Do(req)

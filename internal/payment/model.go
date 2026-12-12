@@ -14,6 +14,9 @@ const (
 // 退款单状态与原因。
 const (
 	RefundPending       = "PENDING"
+	RefundProcessing    = "PROCESSING"
+	RefundSucceeded     = "SUCCEEDED"
+	RefundFailed        = "FAILED"
 	RefundReasonLatePay = "LATE_PAYMENT"
 	RefundReasonUser    = "USER_REQUEST"
 )
@@ -61,6 +64,8 @@ type Refund struct {
 	Amount         int64
 	Reason         string
 	Status         string
+	Attempts       int
+	NextAttemptAt  time.Time `gorm:"default:CURRENT_TIMESTAMP(3)"`
 	Version        uint32
 	CreatedAt      time.Time
 	UpdatedAt      time.Time

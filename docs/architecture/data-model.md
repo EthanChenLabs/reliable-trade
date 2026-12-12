@@ -140,7 +140,9 @@ erDiagram
         bigint order_id FK
         bigint amount "分, MVP = 支付金额"
         varchar reason "USER_REQUEST / LATE_PAYMENT"
-        varchar status "PENDING / SUCCEEDED / FAILED"
+        varchar status "PENDING / PROCESSING / SUCCEEDED / FAILED"
+        tinyint attempts "已发起尝试次数"
+        datetime next_attempt_at "下次重试或领取到期时间"
         int version
     }
     payment_callbacks {
@@ -188,13 +190,13 @@ erDiagram
 | inventory_reservations | `(tenant_id, order_item_id)` | `(tenant_id, order_id)`；`(tenant_id, product_id, status)` 库存对账 |
 | order_status_logs | — | `(tenant_id, order_id, created_at)` |
 | payments | `(payment_no)`、`(channel, channel_txn_id)` | `(tenant_id, order_id)`；`(status, created_at)` 支付过期扫描 |
-| refunds | `(refund_no)`、`(tenant_id, idempotency_key)` | `(tenant_id, payment_id)` |
+| refunds | `(refund_no)`、`(tenant_id, idempotency_key)` | `(tenant_id, payment_id)`、`(status, next_attempt_at)` 退款执行扫描（迁移 000008） |
 | payment_callbacks | `(channel, channel_txn_id, kind)` | `(ref_no)`；`(result, received_at)` 对账扫描被拒回调（迁移 000007） |
 | reconciliation_issues | — | `(run_id)`；`(tenant_id, status)` |
 
 说明：
 
-- `orders (status, expires_at)` 和 `payments (status, created_at)` 是**仅供系统定时任务使用**的跨租户索引，不以 `tenant_id` 开头；定时任务取出记录后，后续每一条的处理仍带上该记录的 `tenant_id`。这是 ADR 0001 中"系统任务例外"的唯一用法。
+- `orders (status, expires_at)`、`payments (status, created_at)` 和 `refunds (status, next_attempt_at)` 是系统任务使用的跨租户索引。扫描后逐条恢复租户上下文，见 ADR 0001。
 - `payments.channel_txn_id` 在发起时可为空，MySQL 唯一索引允许多个 NULL。
 
 ## 4. 暂不建的表（按版本引入）
