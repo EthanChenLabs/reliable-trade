@@ -68,7 +68,7 @@ func (s *Service) Create(ctx context.Context, db *gorm.DB, userID uint64, orderN
 		Currency: p.Currency, Status: p.Status, CreatedAt: p.CreatedAt}, created, nil
 }
 
-// CloseOpenPayments 实现 order.PaymentCloser：订单取消时同事务关闭其 PENDING 支付单。
+// CloseOpenPayments 实现 order.PaymentCloser，在订单取消或超时时同事务关闭其 PENDING 支付单。
 func (s *Service) CloseOpenPayments(ctx context.Context, tx *gorm.DB, orderID uint64) error {
 	return tx.WithContext(ctx).Model(&Payment{}).Scopes(tenant.Scope(ctx)).
 		Where("order_id = ? AND status = ?", orderID, StatusPending).

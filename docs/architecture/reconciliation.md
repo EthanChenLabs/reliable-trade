@@ -36,7 +36,7 @@
 | `PAID_WITHOUT_PAYMENT` | ERROR | 已支付 / 退款中订单要有 `SUCCEEDED` 支付单；已退款订单要有 `REFUNDED` 支付单 | order_no | 手工改单 |
 | `LATE_PAYMENT_NO_REFUND` | ERROR | 迟到或重复的成功支付必须有 `LATE_PAYMENT` 退款单 | payment_no | 资金风险，优先处理 |
 | `LATE_PAYMENT` | WARN | 迟到或重复的成功支付，已建退款单（detail 带 `refund_no`、`refund_status`） | payment_no | 退款执行上线前会一直存在，用于跟踪 |
-| `ORDER_OVERDUE` | WARN | 超过支付截止 + grace 仍为 `PENDING_PAYMENT` | order_no | 超时关闭任务尚未实现 / 未运行 |
+| `ORDER_OVERDUE` | WARN | 超过支付截止 + grace 仍为 `PENDING_PAYMENT` | order_no | 检查 worker 是否运行、扫描积压和关单错误日志 |
 | `CALLBACK_REJECTED` | WARN | 窗口内被拒的渠道回调（金额不符、未知支付单等），detail 带原始报文 | payment_no | 未知支付单的回调 `tenant_id = 0`，只在全租户运行时出现 |
 
 "迟到或重复的成功支付"：订单已取消 / 关闭时的成功支付；或订单已支付时，除最早成功的那一笔之外的成功支付。已变为 `REFUNDED` 的视为闭环，不再报告。

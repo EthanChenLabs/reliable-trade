@@ -103,7 +103,7 @@ docs/architecture/、adr/、runbooks/、reports/ 技术文档
 
 ☑ 初始化 Gin 模块化目录、配置、日志、迁移与 Compose（见 README 快速开始）。
 
-☑ 完成下单事务、库存预扣、唯一幂等键与模拟支付回调（超时关闭任务与退款执行随后补上）。
+☑ 完成下单事务、库存预扣、唯一幂等键、模拟支付回调与超时关单（退款执行待补）。
 
 ☑ 编写集成测试与对账脚本；CI 执行 go test ./...（对账见 [docs/architecture/reconciliation.md](architecture/reconciliation.md)）。
 

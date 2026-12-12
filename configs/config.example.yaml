@@ -45,6 +45,8 @@ auth:
 
 order:
   pay_timeout: 15m         # 下单后支付截止时长
+  expiry_scan_interval: 10s # worker 每轮关单扫描结束后的等待时间
+  expiry_batch_size: 100    # 单批扫描上限，每单独立事务
 
 payment:
   # 模拟支付渠道回调签名密钥（>= 32 字节），用 RT_PAYMENT_MOCK_SECRET 注入

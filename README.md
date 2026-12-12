@@ -10,7 +10,7 @@ High-reliability transaction system built with Go and Kubernetes.
 reliable-trade/
 ├── cmd/
 │   ├── server/        # HTTP API 入口（Gin）
-│   ├── worker/        # 后台任务入口（超时关闭、对账、MQ 消费）
+│   ├── worker/        # 后台任务入口（订单超时关闭、释放预占）
 │   ├── migrate/       # 数据库迁移（迁移文件内嵌在二进制中）
 │   ├── devtool/       # 本地联调：造数据、签发 JWT、模拟支付渠道回调
 │   └── reconcile/     # 对账脚本（只读；订单 / 支付 / 库存一致性）
@@ -46,6 +46,7 @@ make down                     # 停止（make down ARGS=-v 同时清空数据卷
 ```bash
 make up && docker compose -f deploy/compose/docker-compose.yml stop server worker
 make run-server               # 默认配置即连接 127.0.0.1 上的 MySQL / Redis / RabbitMQ
+make run-worker               # 另开终端，使用同一套连接配置
 make test                     # 单元测试
 make test-integration         # 集成测试（下单、幂等、防超卖、重复回调、取消与支付竞争、对账、混合并发负载）
 ```
@@ -80,7 +81,15 @@ go run ./cmd/devtool mockpay -payment <payment_no> -amount 3980 -repeat 3
 | `POST /api/v1/orders` | 同事务：插入订单与明细、条件更新预扣库存、写预占与状态日志；任一 SKU 不足整单回滚（409 `INSUFFICIENT_STOCK`） |
 | `POST /api/v1/orders/{no}/cancel` | `PENDING_PAYMENT → CANCELLED`，同事务释放库存、关闭待支付的支付单；重复取消幂等 |
 | `POST /api/v1/orders/{no}/payments` | 锁订单后发起支付；已有 `PENDING` 支付单则返回它；过了支付截止时间返回 409 `ORDER_EXPIRED` |
-| `POST /api/v1/payments/callbacks/mock` | 渠道回调，无 JWT，校验 `X-Mock-Signature`；去重记录与状态迁移同事务；取消后到达的成功回调自动创建退款单 |
+| `POST /api/v1/payments/callbacks/mock` | 渠道回调，无 JWT，校验 `X-Mock-Signature`。取消或超时关单后收到成功回调会自动创建退款单 |
+
+## 超时关单
+
+下单时由 server 按 `RT_ORDER_PAY_TIMEOUT`（默认 `15m`）写入支付截止时间。worker 启动后立即扫描到期的待支付订单，每批最多 `RT_ORDER_EXPIRY_BATCH_SIZE`（默认 100）单，扫完一轮后等待 `RT_ORDER_EXPIRY_SCAN_INTERVAL`（默认 `10s`）。修改支付时限只影响新订单。
+
+每笔关单在同一事务里将订单和待支付单转为 `CLOSED`、释放库存并记录 `TIMEOUT`。如果支付成功回调先完成，订单保持 `PAID`。如果关单先完成，迟到的成功回调只创建一张待执行的全额退款单。实际退款执行见 [#6](https://github.com/EthanChenLabs/reliable-trade/issues/6)。
+
+本地联调可在启动 server 前设 `RT_ORDER_PAY_TIMEOUT=30s`，启动 worker 前设 `RT_ORDER_EXPIRY_SCAN_INTERVAL=1s`。下单并发起支付，暂不发送回调。到期后查询订单和库存，确认状态为 `CLOSED` 且预占已释放。
 
 ## 对账
 
@@ -92,7 +101,7 @@ go run ./cmd/reconcile -from 2026-12-10T00:00:00+08:00 -to 2026-12-11T00:00:00+0
 
 退出码 0 = 无 ERROR；2 = 有 ERROR 级问题（`-strict` 时 WARN 也算）；1 = 运行失败。检查项与处理建议见 [对账说明](docs/architecture/reconciliation.md)。
 
-> 当前处于 V0.1b：下单、库存预扣、幂等键、模拟支付回调、集成测试与对账脚本已实现；超时关闭任务、退款执行与登录接口待实现（见[项目规划 §09](docs/reliable-trade-plan.md)）。
+> 正在开发 [V0.2](https://github.com/EthanChenLabs/reliable-trade/milestone/1)。超时关单已实现，退款执行与登录接口待实现。
 
 ## 文档
 

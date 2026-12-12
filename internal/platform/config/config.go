@@ -81,7 +81,9 @@ type AuthConfig struct {
 
 type OrderConfig struct {
 	// PayTimeout 是下单后的支付截止时长（orders.expires_at = created_at + PayTimeout）。
-	PayTimeout time.Duration `yaml:"pay_timeout"`
+	PayTimeout         time.Duration `yaml:"pay_timeout"`
+	ExpiryScanInterval time.Duration `yaml:"expiry_scan_interval"`
+	ExpiryBatchSize    int           `yaml:"expiry_batch_size"`
 }
 
 type PaymentConfig struct {
@@ -118,7 +120,7 @@ func Default() Config {
 		Redis:    RedisConfig{Addr: "127.0.0.1:6379"},
 		RabbitMQ: RabbitMQConfig{URL: "amqp://rt:rt@127.0.0.1:5672/", ReconnectMin: 500 * time.Millisecond, ReconnectMax: 30 * time.Second},
 		Auth:     AuthConfig{JWTSecret: DevJWTSecret},
-		Order:    OrderConfig{PayTimeout: 15 * time.Minute},
+		Order:    OrderConfig{PayTimeout: 15 * time.Minute, ExpiryScanInterval: 10 * time.Second, ExpiryBatchSize: 100},
 		Payment:  PaymentConfig{MockSecret: DevMockSecret},
 	}
 }
@@ -187,6 +189,12 @@ func (c Config) Validate() error {
 	if c.Order.PayTimeout <= 0 {
 		errs = append(errs, errors.New("order.pay_timeout must be positive"))
 	}
+	if c.Order.ExpiryScanInterval <= 0 {
+		errs = append(errs, errors.New("order.expiry_scan_interval must be positive"))
+	}
+	if c.Order.ExpiryBatchSize <= 0 {
+		errs = append(errs, errors.New("order.expiry_batch_size must be positive"))
+	}
 	return errors.Join(errs...)
 }
 
@@ -252,6 +260,8 @@ func applyEnv(c *Config, lookup lookupFunc) error {
 
 	str("RT_AUTH_JWT_SECRET", &c.Auth.JWTSecret)
 	dur("RT_ORDER_PAY_TIMEOUT", &c.Order.PayTimeout)
+	dur("RT_ORDER_EXPIRY_SCAN_INTERVAL", &c.Order.ExpiryScanInterval)
+	num("RT_ORDER_EXPIRY_BATCH_SIZE", &c.Order.ExpiryBatchSize)
 	str("RT_PAYMENT_MOCK_SECRET", &c.Payment.MockSecret)
 
 	return errors.Join(errs...)

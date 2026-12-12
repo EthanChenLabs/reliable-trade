@@ -1,7 +1,4 @@
-// Command worker 运行后台任务（订单超时关闭、支付过期、对账，以及 V0.4 起的 Outbox 投递与 MQ 消费）。
-//
-// 当前为骨架：建立依赖连接、周期性心跳，并实现优雅退出——收到 SIGTERM 后不再领取新任务，
-// 等待在途任务完成（最长 ShutdownTimeout）再关闭连接。具体任务随计划 §09 第 4 项加入。
+// Command worker 定时关闭超时订单及关联支付单，收到 SIGTERM 后等待当前批次完成。
 package main
 
 import (
@@ -16,6 +13,9 @@ import (
 	"time"
 
 	"github.com/EthanChenLabs/reliable-trade/internal/app"
+	"github.com/EthanChenLabs/reliable-trade/internal/inventory"
+	"github.com/EthanChenLabs/reliable-trade/internal/order"
+	"github.com/EthanChenLabs/reliable-trade/internal/payment"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/config"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/logger"
 )
@@ -54,8 +54,17 @@ func run() error {
 		}
 	}()
 
+	orders := order.NewService(inventory.NewService(), cfg.Order.PayTimeout)
+	orders.SetPaymentCloser(payment.NewService(orders))
+	// 停止调度与取消在途事务分开，只有超过退出时限才中断当前批次。
+	work, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelWork()
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		runExpiry(ctx, work, deps, orders)
+	}()
 	go func() {
 		defer wg.Done()
 		heartbeat(ctx, deps, 30*time.Second)
@@ -70,12 +79,13 @@ func run() error {
 	case <-done:
 		log.Info("worker stopped")
 	case <-time.After(cfg.App.ShutdownTimeout):
+		cancelWork()
 		log.Warn("worker shutdown timed out")
 	}
 	return nil
 }
 
-// heartbeat 是占位任务：定期检查依赖可用性，后续替换为真实的调度循环。
+// heartbeat 定期检查 RabbitMQ 连接。
 func heartbeat(ctx context.Context, d *app.Deps, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
