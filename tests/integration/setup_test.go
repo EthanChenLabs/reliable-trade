@@ -36,6 +36,7 @@ import (
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/httpserver"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/migrator"
 	"github.com/EthanChenLabs/reliable-trade/internal/reconcile"
+	"github.com/EthanChenLabs/reliable-trade/internal/user"
 	"github.com/EthanChenLabs/reliable-trade/migrations"
 )
 
@@ -98,7 +99,9 @@ func setup(dsn string, m *testing.M) (int, error) {
 	ord := order.New(deps, inv.Service())
 	pay := payment.New(deps, ord.Service())
 	ord.Service().SetPaymentCloser(pay.Service())
-	for _, mod := range []app.Module{inv, ord, pay} {
+	users := user.New(deps)
+	users.RegisterRoutes(engine.Group("/v1"))
+	for _, mod := range []app.Module{users, inv, ord, pay} {
 		mod.RegisterRoutes(api)
 	}
 	srv := httptest.NewServer(engine)
@@ -111,11 +114,12 @@ func setup(dsn string, m *testing.M) (int, error) {
 // ---- 数据准备 ----
 
 type fixture struct {
-	TenantID uint64
-	UserID   uint64
-	Token    string
-	SKUs     []string
-	t        *testing.T
+	TenantID   uint64
+	TenantCode string
+	UserID     uint64
+	Token      string
+	SKUs       []string
+	t          *testing.T
 }
 
 func randHex(n int) string {
@@ -130,7 +134,7 @@ func newTenant(t *testing.T, stocks ...int) *fixture {
 	db := env.db
 	code := "it-" + randHex(6)
 	must(t, db.Exec(`INSERT INTO tenants (code, name) VALUES (?, ?)`, code, t.Name()).Error)
-	f := &fixture{t: t}
+	f := &fixture{t: t, TenantCode: code}
 	must(t, db.Raw(`SELECT id FROM tenants WHERE code = ?`, code).Scan(&f.TenantID).Error)
 	must(t, db.Exec(`INSERT INTO users (tenant_id, email, password_hash) VALUES (?, 'u@example.com', '!')`, f.TenantID).Error)
 	must(t, db.Raw(`SELECT id FROM users WHERE tenant_id = ?`, f.TenantID).Scan(&f.UserID).Error)

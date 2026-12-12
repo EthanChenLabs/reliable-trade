@@ -1,7 +1,7 @@
 // Package auth 实现 JWT（HS256）签发与校验，以及把租户、用户写入 context 的鉴权中间件。
 //
 // 规则见 ADR 0001：tenant_id 只来自已校验的 JWT（claim "tid"），请求参数、请求体与 Header
-// 中的租户字段一律忽略。登录接口属于 user 模块，尚未实现；本地联调用 `go run ./cmd/devtool token` 签发令牌。
+// 中的租户 ID 一律忽略。登录接口由 user 模块提供。
 package auth
 
 import (

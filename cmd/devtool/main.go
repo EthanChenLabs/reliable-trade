@@ -1,7 +1,7 @@
 // Command devtool 是本地联调工具（仅用于开发环境）。
 //
 //	devtool seed                                   创建演示租户、用户、商品与库存（可重复执行）
-//	devtool token  -tenant 1 -user 1 [-ttl 24h]    签发 JWT（登录接口实现前的替代）
+//	devtool token  -tenant 1 -user 1 [-ttl 24h]    仅限本地调试，绕过登录直接签发 JWT
 //	devtool mockpay -payment P... -amount 1990 [-result SUCCESS|FAILED] [-txn T...] [-repeat 3]
 //	                                               以模拟渠道身份发送签名回调，-repeat 演示重复投递
 //
@@ -152,6 +152,6 @@ func seed(cfg config.Config) error {
 		return err
 	}
 	fmt.Printf("seeded: tenant_id=%d user_id=%d skus=SKU-001,SKU-002,SKU-003 (100 each)\n", ids.TenantID, ids.UserID)
-	fmt.Printf("token:  go run ./cmd/devtool token -tenant %d -user %d\n", ids.TenantID, ids.UserID)
+	fmt.Println("register a new customer with tenant_code=demo, then log in at /api/v1/auth/login")
 	return nil
 }

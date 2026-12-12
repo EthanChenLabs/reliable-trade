@@ -55,14 +55,32 @@ make test-integration         # 集成测试（下单、幂等、防超卖、重
 
 迁移命令：`go run ./cmd/migrate up | down N | version | force V`。
 
-## 下单与支付（V0.1a）
+## 注册和登录
 
-登录接口尚未实现，联调时用 `devtool` 造数据并签发 JWT（租户只来自令牌的 `tid`，见 ADR 0001）：
+启动服务并完成迁移后，在仓库根目录运行下列 Bash 示例（需要 Go、curl 和 jq）。按本机 MySQL 端口配置 `RT_MYSQL_DSN`。种子数据中的 `demo@example.com` 仅供调试，不可登录。请在已有的 `demo` 租户里注册新用户。
 
 ```bash
-go run ./cmd/devtool seed                         # 租户 demo、用户、SKU-001..003 各 100 件；打印 tenant_id / user_id
-TOKEN=$(go run ./cmd/devtool token -tenant 1 -user 1)
+go run ./cmd/devtool seed
+API=http://127.0.0.1:8080/api/v1
+read -rsp '输入本地演示密码（8–72 字节） ' PASSWORD && echo
+credentials() {
+  printf '%s' "$PASSWORD" | jq -Rs '{tenant_code:"demo",email:"buyer@example.com",password:.}'
+}
+# 首次注册时执行。已注册的用户直接登录。
+credentials | curl -fsS "$API/auth/register" -H 'Content-Type: application/json' --data-binary @-
+TOKEN=$(credentials | curl -fsS "$API/auth/login" -H 'Content-Type: application/json' --data-binary @- | jq -er .access_token)
+unset PASSWORD
+```
 
+注册和登录也支持 `/v1/auth/register`、`/v1/auth/login`。注册只创建普通客户，邮箱在同一租户内唯一。注册成功返回 201，邮箱已占用或租户不可用返回 409。登录失败统一返回 401。两个接口共用单实例限流，每个来源 IP 每分钟最多 30 次，超过时返回 429 和 `Retry-After`。
+
+登录返回 `access_token`、`token_type` 和 Unix 秒格式的 `expires_at`。令牌默认有效 1 小时，可通过 `RT_AUTH_TOKEN_TTL` 调整。部署时通过 `RT_AUTH_JWT_SECRET` 注入至少 32 字节的密钥。业务接口只从已验签的 JWT 读取租户和用户身份。
+
+## 下单与支付
+
+在同一终端中使用登录得到的 `TOKEN`。
+
+```bash
 # 下单（Idempotency-Key 必填；同键同请求重放返回 200 + Idempotent-Replayed: true，同键不同请求返回 422）
 curl -s localhost:8080/api/v1/orders -H "Authorization: Bearer $TOKEN" \
   -H 'Idempotency-Key: demo-order-0001' -d '{"items":[{"sku":"SKU-003","quantity":2}]}'
@@ -101,7 +119,7 @@ go run ./cmd/reconcile -from 2026-12-10T00:00:00+08:00 -to 2026-12-11T00:00:00+0
 
 退出码 0 = 无 ERROR；2 = 有 ERROR 级问题（`-strict` 时 WARN 也算）；1 = 运行失败。检查项与处理建议见 [对账说明](docs/architecture/reconciliation.md)。
 
-> 正在开发 [V0.2](https://github.com/EthanChenLabs/reliable-trade/milestone/1)。超时关单已实现，退款执行与登录接口待实现。
+> 版本进度见 [V0.2 里程碑](https://github.com/EthanChenLabs/reliable-trade/milestone/1)。
 
 ## 文档
 

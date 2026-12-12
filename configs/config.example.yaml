@@ -39,6 +39,7 @@ rabbitmq:
   reconnect_max: 30s
 
 auth:
+  token_ttl: 1h           # 登录签发的访问令牌有效期
   # HS256 密钥（>= 32 字节）。不要写在这里，用 RT_AUTH_JWT_SECRET 注入；
   # 未设置时使用本地默认值，prod 环境会拒绝启动。
   # jwt_secret: ""

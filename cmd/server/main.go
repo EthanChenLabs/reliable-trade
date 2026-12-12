@@ -67,7 +67,9 @@ func run() error {
 	ord := order.New(deps, inv.Service())
 	pay := payment.New(deps, ord.Service())
 	ord.Service().SetPaymentCloser(pay.Service())
-	modules := []app.Module{user.New(deps), inv, ord, pay}
+	users := user.New(deps)
+	users.RegisterRoutes(engine.Group("/v1"))
+	modules := []app.Module{users, inv, ord, pay}
 	for _, m := range modules {
 		m.RegisterRoutes(api)
 		log.Debug("module registered", "module", m.Name())
