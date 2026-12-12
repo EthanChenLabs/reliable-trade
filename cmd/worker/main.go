@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -63,25 +64,31 @@ func run() error {
 	// 停止调度与取消在途事务分开，只有超过退出时限才中断当前批次。
 	work, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelWork()
-	var wg sync.WaitGroup
+	// 探针在任务全部退出后才关闭：停机期间 /healthz 保持 200，避免 liveness 在排空批次时误杀；
+	// /readyz 收到信号即返回 503。
+	probeCtx, stopProbes := context.WithCancel(context.Background())
+	defer stopProbes()
+	var probeWG sync.WaitGroup
 	var probeErr error
+	var checker *health.Checker
 	if *healthAddr != "" {
-		checker := health.New(2 * time.Second)
+		checker = health.New(2 * time.Second)
 		deps.RegisterHealthChecks(checker)
 		engine := httpserver.NewEngine(cfg.App.Env, log)
 		checker.Register(engine, version)
 		httpCfg := cfg.HTTP
 		httpCfg.Addr = *healthAddr
 		probes := httpserver.New(httpCfg, engine, log)
-		wg.Add(1)
+		probeWG.Add(1)
 		go func() {
-			defer wg.Done()
-			if err := probes.Run(ctx, cfg.App.ShutdownTimeout); err != nil {
+			defer probeWG.Done()
+			if err := probes.Run(probeCtx, 2*time.Second); err != nil {
 				probeErr = fmt.Errorf("worker probes: %w", err)
 				stop() // 探针监听失败时停止调度，等待当前批次退出。
 			}
 		}()
 	}
+	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
@@ -98,19 +105,36 @@ func run() error {
 	log.Info("worker started")
 
 	<-ctx.Done()
+	if checker != nil {
+		checker.SetDraining()
+	}
 	log.Info("waiting for in-flight jobs", "timeout", cfg.App.ShutdownTimeout.String())
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
+	var shutdownErr error
 	select {
 	case <-done:
 		log.Info("worker stopped")
-		return probeErr
 	case <-time.After(cfg.App.ShutdownTimeout):
+		// 取消当前事务后仍等它们回滚完成，再关闭连接池，避免留下半处理状态。
 		cancelWork()
-		log.Warn("worker shutdown timed out")
+		log.Warn("worker shutdown timed out, canceling in-flight jobs", "grace", abortGrace.String())
+		select {
+		case <-done:
+			log.Warn("in-flight jobs canceled")
+		case <-time.After(abortGrace):
+			log.Error("in-flight jobs did not stop after cancel")
+		}
+		shutdownErr = errors.New("worker shutdown timed out")
 	}
-	return nil
+	stopProbes()
+	probeWG.Wait()
+	return errors.Join(shutdownErr, probeErr)
 }
+
+// abortGrace 是退出超时、取消在途事务后，等待其回滚的时间。
+// K8s 终止宽限期需覆盖 preStop + ShutdownTimeout + abortGrace。
+const abortGrace = 5 * time.Second
 
 // heartbeat 定期检查 RabbitMQ 连接。
 func heartbeat(ctx context.Context, d *app.Deps, every time.Duration) {

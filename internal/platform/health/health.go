@@ -24,6 +24,8 @@ type Checker struct {
 	mu       sync.RWMutex
 	checks   map[string]CheckFunc
 	draining atomic.Bool
+	// unready 记录最近一次就绪检查是否失败，供 CloseWhenUnready 使用，不额外发起检查。
+	unready atomic.Bool
 }
 
 // New 创建 Checker，timeout 为单次 readiness 检查的总超时。
@@ -93,7 +95,24 @@ func (c *Checker) Check(ctx context.Context) (Result, bool) {
 	if !ok {
 		res.Status = "unavailable"
 	}
+	c.unready.Store(!ok)
 	return res, ok
+}
+
+// Ready 返回最近一次就绪检查的结果；进入停机流程后恒为 false。
+func (c *Checker) Ready() bool { return !c.draining.Load() && !c.unready.Load() }
+
+// CloseWhenUnready 在本实例未就绪（停机摘流中或依赖失败）时给响应加 Connection: close。
+//
+// readiness 失败只会让 Service 不再把新连接分给本 Pod，客户端已建立的 keep-alive 连接仍会继续发来请求。
+// 让这些连接在当前响应后关闭，客户端重连时就会落到其他就绪副本上。
+func (c *Checker) CloseWhenUnready() gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		if !c.Ready() {
+			ctx.Header("Connection", "close")
+		}
+		ctx.Next()
+	}
 }
 
 // Register 在路由上挂载 /healthz 与 /readyz。
