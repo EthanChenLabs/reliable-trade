@@ -59,6 +59,11 @@ type MySQLConfig struct {
 	ConnMaxLifetime time.Duration `yaml:"conn_max_lifetime"`
 	ConnMaxIdleTime time.Duration `yaml:"conn_max_idle_time"`
 	SlowThreshold   time.Duration `yaml:"slow_threshold"`
+	// SessionWaitTimeout 设置会话级 wait_timeout：连接在 MySQL 侧空闲（含事务进行中）超过该时长即被服务端断开，
+	// 未提交事务随之回滚、行锁释放。用于应用与 MySQL 网络中断时尽快清理遗留事务。0 表示沿用服务端设置。
+	SessionWaitTimeout time.Duration `yaml:"session_wait_timeout"`
+	// LockWaitTimeout 设置会话级 innodb_lock_wait_timeout，让等锁的请求尽早失败重试，而不是堆积 50 秒。0 表示沿用服务端设置。
+	LockWaitTimeout time.Duration `yaml:"lock_wait_timeout"`
 }
 
 type RedisConfig struct {
@@ -112,12 +117,14 @@ func Default() Config {
 		},
 		Log: LogConfig{Level: "info", Format: "json"},
 		MySQL: MySQLConfig{
-			DSN:             "rt:rt@tcp(127.0.0.1:3306)/reliable_trade?parseTime=true&loc=UTC&charset=utf8mb4&collation=utf8mb4_0900_ai_ci",
-			MaxOpenConns:    20,
-			MaxIdleConns:    10,
-			ConnMaxLifetime: 30 * time.Minute,
-			ConnMaxIdleTime: 5 * time.Minute,
-			SlowThreshold:   200 * time.Millisecond,
+			DSN:                "rt:rt@tcp(127.0.0.1:3306)/reliable_trade?parseTime=true&loc=UTC&charset=utf8mb4&collation=utf8mb4_0900_ai_ci",
+			MaxOpenConns:       20,
+			MaxIdleConns:       10,
+			ConnMaxLifetime:    30 * time.Minute,
+			ConnMaxIdleTime:    8 * time.Second,
+			SlowThreshold:      200 * time.Millisecond,
+			SessionWaitTimeout: 20 * time.Second,
+			LockWaitTimeout:    5 * time.Second,
 		},
 		Redis:    RedisConfig{Addr: "127.0.0.1:6379"},
 		RabbitMQ: RabbitMQConfig{URL: "amqp://rt:rt@127.0.0.1:5672/", ReconnectMin: 500 * time.Millisecond, ReconnectMax: 30 * time.Second},
@@ -160,6 +167,7 @@ func (c Config) Validate() error {
 	if c.MySQL.DSN == "" {
 		errs = append(errs, errors.New("mysql.dsn is required"))
 	}
+	errs = append(errs, c.MySQL.validateTimeouts()...)
 	switch strings.ToLower(c.Log.Format) {
 	case "json", "text":
 	default:
@@ -257,6 +265,8 @@ func applyEnv(c *Config, lookup lookupFunc) error {
 	dur("RT_MYSQL_CONN_MAX_LIFETIME", &c.MySQL.ConnMaxLifetime)
 	dur("RT_MYSQL_CONN_MAX_IDLE_TIME", &c.MySQL.ConnMaxIdleTime)
 	dur("RT_MYSQL_SLOW_THRESHOLD", &c.MySQL.SlowThreshold)
+	dur("RT_MYSQL_SESSION_WAIT_TIMEOUT", &c.MySQL.SessionWaitTimeout)
+	dur("RT_MYSQL_LOCK_WAIT_TIMEOUT", &c.MySQL.LockWaitTimeout)
 
 	str("RT_REDIS_ADDR", &c.Redis.Addr)
 	str("RT_REDIS_PASSWORD", &c.Redis.Password)
@@ -275,4 +285,23 @@ func applyEnv(c *Config, lookup lookupFunc) error {
 	str("RT_PAYMENT_MOCK_REFUND_RESULT", &c.Payment.MockRefundResult)
 
 	return errors.Join(errs...)
+}
+
+func (m MySQLConfig) validateTimeouts() []error {
+	var errs []error
+	wholeSeconds := func(name string, d time.Duration) {
+		if d < 0 || (d > 0 && (d < time.Second || d%time.Second != 0)) {
+			errs = append(errs, fmt.Errorf("mysql.%s must be 0 or a whole number of seconds, got %s", name, d))
+		}
+	}
+	wholeSeconds("session_wait_timeout", m.SessionWaitTimeout)
+	wholeSeconds("lock_wait_timeout", m.LockWaitTimeout)
+	// 服务端会断开空闲超过 wait_timeout 的连接。连接池的空闲回收按 conn_max_idle_time 周期运行，
+	// 最坏情况下连接实际空闲接近两倍 conn_max_idle_time，因此要求它不超过 wait_timeout 的一半，
+	// 避免从池里取到已被服务端断开的连接。
+	if m.SessionWaitTimeout > 0 && (m.ConnMaxIdleTime <= 0 || 2*m.ConnMaxIdleTime > m.SessionWaitTimeout) {
+		errs = append(errs, fmt.Errorf("mysql.conn_max_idle_time (%s) must be positive and at most half of mysql.session_wait_timeout (%s)",
+			m.ConnMaxIdleTime, m.SessionWaitTimeout))
+	}
+	return errs
 }

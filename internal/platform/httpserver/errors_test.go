@@ -1,0 +1,35 @@
+package httpserver
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	gomysql "github.com/go-sql-driver/mysql"
+)
+
+func TestWriteErrorStatus(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cases := []struct {
+		err        error
+		status     int
+		retryAfter string
+	}{
+		{fmt.Errorf("reserve: %w", &gomysql.MySQLError{Number: 1205, Message: "Lock wait timeout exceeded"}), http.StatusServiceUnavailable, "1"},
+		{&gomysql.MySQLError{Number: 1213, Message: "Deadlock found"}, http.StatusServiceUnavailable, "1"},
+		{ErrNotFound, http.StatusNotFound, ""},
+		{errors.New("boom"), http.StatusInternalServerError, ""},
+	}
+	for _, tc := range cases {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+		WriteError(c, tc.err)
+		if w.Code != tc.status || w.Header().Get("Retry-After") != tc.retryAfter {
+			t.Errorf("%v: status %d retry-after %q", tc.err, w.Code, w.Header().Get("Retry-After"))
+		}
+	}
+}

@@ -117,3 +117,26 @@ func TestValidateRejectsDevSecretsInProd(t *testing.T) {
 		t.Fatal("short jwt secret should be rejected")
 	}
 }
+
+func TestMySQLSessionTimeouts(t *testing.T) {
+	cases := []struct {
+		name string
+		edit func(*MySQLConfig)
+		ok   bool
+	}{
+		{"defaults", func(*MySQLConfig) {}, true},
+		{"disabled", func(m *MySQLConfig) { m.SessionWaitTimeout, m.LockWaitTimeout, m.ConnMaxIdleTime = 0, 0, 5*time.Minute }, true},
+		{"fractional seconds", func(m *MySQLConfig) { m.LockWaitTimeout = 1500 * time.Millisecond }, false},
+		{"sub-second", func(m *MySQLConfig) { m.SessionWaitTimeout = 500 * time.Millisecond }, false},
+		{"negative", func(m *MySQLConfig) { m.LockWaitTimeout = -time.Second }, false},
+		{"idle time too long", func(m *MySQLConfig) { m.ConnMaxIdleTime = 15 * time.Second }, false},
+		{"idle time unlimited", func(m *MySQLConfig) { m.ConnMaxIdleTime = 0 }, false},
+	}
+	for _, tc := range cases {
+		cfg := Default()
+		tc.edit(&cfg.MySQL)
+		if err := cfg.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%s: ok=%v, err=%v", tc.name, tc.ok, err)
+		}
+	}
+}

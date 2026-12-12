@@ -33,5 +33,6 @@
 
 ### 修复
 
+- server / worker 与 MySQL 网络中断时，断掉的事务在 MySQL 侧继续持有热点库存行锁（默认最长 8 小时），健康实例同一 SKU 下单全部超时：连接建立时设置会话级 `wait_timeout`（`mysql.session_wait_timeout`，默认 20 秒），服务端在会话空闲超时后断开并回滚遗留事务；会话级 `innodb_lock_wait_timeout`（`mysql.lock_wait_timeout`，默认 5 秒）让等锁请求尽早失败，锁等待超时 / 死锁返回 503 `BUSY` 与 `Retry-After: 1`（事务已整体回滚，可原样重试）。`mysql.conn_max_idle_time` 默认改为 8 秒，且须不超过 `session_wait_timeout` 的一半，本机若设置了 `RT_MYSQL_CONN_MAX_IDLE_TIME` 需同步调整。演练见 `docs/reports/2026-12-12-db-partition-row-locks.md`
 - RabbitMQ 重启或网络中断后 server / worker 不会重连，`/readyz` 一直报 rabbitmq 失败直到手动重启进程：`mq.Conn` 改为后台监控连接并按指数退避（带抖动，`rabbitmq.reconnect_min` / `reconnect_max`，默认 500ms / 30s）自动重连，恢复后 `/readyz` 自动转为就绪；新增 `Consume`（断线后自动重建 channel 并重新声明、订阅）与 `Publish`（channel 失效自动重开），供后续消费者 / 发布者使用。测试通过可切断的 TCP 代理模拟 broker 宕机与恢复，CI 增加 RabbitMQ 服务。MySQL（database/sql 连接池）与 Redis（go-redis 连接池）本身会重建连接，已用真实重启验证无需改动
 - 取消订单与并发下单在库存预占表上死锁（混合负载测试复现）：释放 / 确认预占改为只按主键加锁，不再对 `(tenant_id, order_id)` 二级索引加 next-key 锁
