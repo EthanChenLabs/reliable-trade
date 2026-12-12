@@ -63,3 +63,46 @@ func TestDrainingAndLiveness(t *testing.T) {
 		t.Fatalf("liveness while draining: code=%d res=%+v", code, res)
 	}
 }
+
+// 依赖失败或停机摘流时，业务响应带 Connection: close，让 keep-alive 客户端换到其他副本；恢复后不再关闭。
+func TestCloseWhenUnready(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var down bool
+	c := New(time.Second)
+	c.Add("mysql", func(context.Context) error {
+		if down {
+			return errors.New("down")
+		}
+		return nil
+	})
+	r := gin.New()
+	r.Use(c.CloseWhenUnready())
+	c.Register(r, "test")
+	r.GET("/api", func(ctx *gin.Context) { ctx.Status(http.StatusNoContent) })
+	conn := func() string {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api", nil))
+		return w.Header().Get("Connection")
+	}
+	probe := func() {
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	}
+
+	if got := conn(); got != "" {
+		t.Fatalf("before first probe: Connection=%q, want empty", got)
+	}
+	down = true
+	probe()
+	if got := conn(); got != "close" {
+		t.Fatalf("dependency down: Connection=%q, want close", got)
+	}
+	down = false
+	probe()
+	if got := conn(); got != "" {
+		t.Fatalf("recovered: Connection=%q, want empty", got)
+	}
+	c.SetDraining()
+	if got := conn(); got != "close" {
+		t.Fatalf("draining: Connection=%q, want close", got)
+	}
+}

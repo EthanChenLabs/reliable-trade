@@ -6,6 +6,7 @@
 
 ### 新增
 
+- K8s 优雅退出与探针演练报告（`docs/reports/`）。server 未就绪时响应带 `Connection: close`，keep-alive 客户端会换到就绪副本；关闭超时后取消剩余请求让事务回滚。worker 停机期间保持 `/healthz` 可用、`/readyz` 返回 503，超时后等待被取消的事务回滚再关闭连接池。
 - 单节点 K3s 部署清单与一键脚本，包含持久化中间件、发布前迁移 Job、滚动更新和健康探针。worker 可通过 `-health-addr` 单独开启健康检查。
 - CI 构建并扫描部署镜像，按 main 提交 SHA 或 `v0.2.x` 发布到 GHCR。可通过 `/healthz` 的 `version` 核对部署与回滚版本。
 - 模拟全额退款。用户可提交退款申请，worker 处理用户退款和迟到支付退款。支持签名回调、重复投递、退避重试、中断恢复、退款对账和 `devtool mockrefund`。启动新版前先应用迁移 000008。

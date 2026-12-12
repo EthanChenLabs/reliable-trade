@@ -70,4 +70,6 @@ server 监听 8080。worker 仅在传入 `-health-addr=:8081` 时开启探针端
 
 终止宽限期为 35 秒，覆盖 kubelet 执行的 [preStop sleep](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/) 3 秒、server 摘流 3 秒和应用关闭超时 20 秒。无需在 distroless 镜像中安装 shell。
 
+worker 收到 SIGTERM 后 `/readyz` 返回 503，`/healthz` 保持 200 直到当前批次完成；超过关闭超时会取消在途事务并再等最多 5 秒让其回滚，合计 28 秒，仍在宽限期内。server 未就绪（依赖失败或摘流中）时响应带 `Connection: close`，让 keep-alive 客户端换到其他副本。修改 `RT_APP_SHUTDOWN_TIMEOUT` 或 `RT_APP_DRAIN_DELAY` 时同步调整 `terminationGracePeriodSeconds`。演练结果见 [docs/reports/2026-12-12-graceful-shutdown-probes.md](../../docs/reports/2026-12-12-graceful-shutdown-probes.md)。
+
 保留数据、暂停应用时执行 `kubectl -n reliable-trade scale deployment/server deployment/worker --replicas=0`。再次运行部署脚本恢复。删除命名空间会一并删除 Secret 和 PVC，可能导致实验数据永久丢失。
