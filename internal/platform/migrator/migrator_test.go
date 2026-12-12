@@ -90,3 +90,51 @@ func TestBusinessTablesHaveTenantID(t *testing.T) {
 		t.Fatal("no CREATE TABLE statements found")
 	}
 }
+
+// 迁移只做 Expand（加表、加列、加索引），保证回滚到上一个版本时旧代码仍能读写新结构
+// （docs/runbooks/rollback.md「迁移兼容规则」）。删除、改名、改类型属于 Contract，
+// 必须在旧代码已不再使用之后单独发布，并在文件第一行写明 `-- contract: <原因>` 才放行。
+func TestMigrationsAreExpandOnly(t *testing.T) {
+	forbidden := []*regexp.Regexp{
+		regexp.MustCompile(`(?i)\bDROP\s+(TABLE|COLUMN|INDEX|KEY)\b`),
+		regexp.MustCompile(`(?i)\bALTER\s+TABLE\s+\w+\s+DROP\b`),
+		regexp.MustCompile(`(?i),\s*DROP\s+\w+`),
+		regexp.MustCompile(`(?i)\bRENAME\b`),
+		regexp.MustCompile(`(?i)\b(MODIFY|CHANGE)\s+(COLUMN\s+)?\w+`),
+		regexp.MustCompile(`(?i)\bTRUNCATE\b`),
+	}
+	// 新增 NOT NULL 列必须带默认值，否则旧代码的 INSERT 会失败。
+	addCol := regexp.MustCompile(`(?i)ADD\s+COLUMN\s+([^,;]+)`)
+	ups, _ := fs.Glob(migrations.FS, "*.up.sql")
+	for _, f := range ups {
+		b, _ := fs.ReadFile(migrations.FS, f)
+		sql := string(b)
+		if strings.HasPrefix(sql, "-- contract:") {
+			continue
+		}
+		code := stripSQLComments(sql)
+		for _, re := range forbidden {
+			if m := re.FindString(code); m != "" {
+				t.Errorf("%s: %q 不是 Expand 型变更；确需收缩时首行写 `-- contract: <原因>`", f, m)
+			}
+		}
+		for _, m := range addCol.FindAllStringSubmatch(code, -1) {
+			def := strings.ToUpper(m[1])
+			if strings.Contains(def, "NOT NULL") && !strings.Contains(def, "DEFAULT") && !strings.Contains(def, "AUTO_INCREMENT") {
+				t.Errorf("%s: 新增 NOT NULL 列必须带 DEFAULT：%s", f, strings.TrimSpace(m[1]))
+			}
+		}
+	}
+}
+
+func stripSQLComments(s string) string {
+	var out strings.Builder
+	for _, line := range strings.Split(s, "\n") {
+		if i := strings.Index(line, "--"); i >= 0 {
+			line = line[:i]
+		}
+		out.WriteString(line)
+		out.WriteByte('\n')
+	}
+	return out.String()
+}

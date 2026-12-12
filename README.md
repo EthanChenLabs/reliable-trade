@@ -152,7 +152,7 @@ go run ./cmd/reconcile -from 2026-12-10T00:00:00+08:00 -to 2026-12-11T00:00:00+0
 | 推送到 `main` | 完整的 Git 提交 SHA |
 | 推送正式版本标签 `v0.2.x` | 原样保留标签，如 `v0.2.1`，不覆盖同一提交的 SHA 镜像 |
 
-部署或回滚时，从发布任务的 Summary 复制带摘要的镜像地址 `ghcr.io/ethanchenlabs/reliable-trade@sha256:…`，确保拉取同一份镜像。默认入口为 `/app/server`，可指定 `/app/worker` 或 `/app/migrate`。私有包需要先用有读取权限的账号登录 GHCR。
+部署或回滚时，从发布任务的 Summary 复制带摘要的镜像地址 `ghcr.io/ethanchenlabs/reliable-trade@sha256:…`，确保拉取同一份镜像。默认入口为 `/app/server`，可指定 `/app/worker`、`/app/migrate` 或 `/app/reconcile`。私有包需要先用有读取权限的账号登录 GHCR。
 
 ```bash
 # 在已发布的 main 提交上执行，也可将 version 换成已发布的 v0.2.x 标签
@@ -168,6 +168,7 @@ curl -fsS localhost:8080/healthz  # 部署后核对 version，worker 查看日�
 ## 文档
 
 - [单节点 K3s 部署与验证](deploy/k8s/README.md)
+- [Runbook：升级与回滚](docs/runbooks/rollback.md)
 - [项目规划](docs/reliable-trade-plan.md)
 - [开发计划](docs/development-plan.md)
 - [核心状态机](docs/architecture/state-machines.md)

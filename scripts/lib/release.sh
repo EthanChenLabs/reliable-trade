@@ -1,0 +1,209 @@
+# shellcheck shell=bash
+# upgrade.sh / rollback.sh 的公共函数。只在被 source 时使用。
+#
+# 发布记录：每次升级、回滚成功后，在命名空间里保存一个带 trade-release=record 标签的 ConfigMap，
+# 内容是当时运行的镜像、trade-config 全量内容和数据库迁移版本。回滚靠它恢复「镜像 + 配置」。
+# Secret 不进记录（不轮换密钥就不会变化，且不应复制到别处）。
+
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+context=${KUBE_CONTEXT:-$(kubectl config current-context)}
+namespace=${NAMESPACE:-reliable-trade}
+components=(server worker)
+records_keep=${RELEASE_RECORDS_KEEP:-20}
+
+k() { kubectl --context "$context" --namespace "$namespace" "$@"; }
+log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+step() { printf '\n[%s] ==> %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+die() { printf '错误：%s\n' "$*" >&2; exit 1; }
+
+# 发布锁：同一命名空间同时只允许一个升级或回滚。ConfigMap 创建是原子的。
+lock_name=trade-release-lock
+lock_held=""
+acquire_lock() {
+  local force=${1:-}
+  local holder
+  holder="$(basename "$0") by ${USER:-unknown}@$(hostname) pid $$ at $(date -u +%FT%TZ)"
+  if ! k create configmap "$lock_name" --from-literal=holder="$holder" >/dev/null 2>&1; then
+    local other
+    other=$(k get configmap "$lock_name" -o go-template='{{.data.holder}}' 2>/dev/null || true)
+    if [[ -z $other ]]; then
+      die "无法创建发布锁 $lock_name（检查集群连接与权限）"
+    fi
+    if [[ $force != force ]]; then
+      die "另一个发布正在进行：$other
+确认它已经停止后，用 --force 接管锁（rollback.sh），或执行 kubectl -n $namespace delete configmap $lock_name"
+    fi
+    log "接管发布锁（原持有者：$other）"
+    k delete configmap "$lock_name" --ignore-not-found >/dev/null
+    k create configmap "$lock_name" --from-literal=holder="$holder" >/dev/null
+  fi
+  lock_held=1
+  trap release_lock EXIT
+}
+release_lock() {
+  if [[ -n $lock_held ]]; then
+    k delete configmap "$lock_name" --ignore-not-found >/dev/null 2>&1 || true
+    lock_held=""
+  fi
+}
+
+require_installed() {
+  local c
+  for c in "${components[@]}"; do
+    k get deployment "$c" -o name >/dev/null 2>&1 ||
+      die "命名空间 $namespace 中没有 deployment/$c。首次安装请运行 deploy/k8s/deploy.sh"
+  done
+}
+
+image_of() { k get deployment "$1" -o go-template='{{(index .spec.template.spec.containers 0).image}}'; }
+
+# 运行中的镜像。server 与 worker 不一致时返回空，调用方据此判断为「部分发布」。
+current_image() {
+  local s w
+  s=$(image_of server)
+  w=$(image_of worker)
+  if [[ $s == "$w" ]]; then
+    echo "$s"
+  fi
+}
+
+config_env() {
+  k get configmap trade-config \
+    -o go-template='{{range $k, $v := .data}}{{$k}}={{$v}}{{"\n"}}{{end}}'
+}
+
+# 输出「版本 dirty」，如 "8 0"；还没有迁移表时输出 "0 0"。
+schema_state() {
+  local out
+  out=$(k exec statefulset/mysql -c mysql -- sh -ec \
+    'MYSQL_PWD=$MYSQL_PASSWORD mysql -h 127.0.0.1 -u rt -N -B reliable_trade -e "SELECT version, dirty FROM schema_migrations"' \
+    2>/dev/null) || out=""
+  if [[ -z $out ]]; then
+    echo "0 0"
+  else
+    echo "$out" | awk '{print $1, $2}'
+  fi
+}
+
+require_schema_clean() {
+  local version dirty
+  read -r version dirty < <(schema_state)
+  if [[ $dirty != 0 ]]; then
+    die "数据库迁移版本 $version 处于 dirty 状态（上次迁移中途失败）。按 docs/runbooks/rollback.md「迁移失败」处理后再发布"
+  fi
+}
+
+# 所有组件的滚动更新都已完成且未暂停。
+require_rollouts_settled() {
+  local c paused
+  for c in "${components[@]}"; do
+    paused=$(k get deployment "$c" -o go-template='{{if .spec.paused}}true{{end}}')
+    if [[ $paused == true ]]; then
+      die "deployment/$c 处于暂停状态。确认原因后执行 kubectl -n $namespace rollout resume deployment/$c"
+    fi
+    if ! k rollout status "deployment/$c" --timeout=5s >/dev/null 2>&1; then
+      die "deployment/$c 仍在滚动更新或有未就绪的 Pod。先等待完成；若是失败的发布，请运行 scripts/rollback.sh"
+    fi
+  done
+}
+
+record_names() { k get configmap -l trade-release=record -o go-template='{{range .items}}{{.metadata.name}}{{"\n"}}{{end}}' | sort; }
+latest_record() { record_names | tail -n 1; }
+record_field() { k get configmap "$1" -o go-template="{{index .data \"$2\"}}"; }
+
+# save_record KIND NOTE：把当前运行状态保存为一条记录，输出记录名。
+save_record() {
+  local kind=$1 note=${2:-} name image version dirty tmp rev
+  image=$(current_image)
+  [[ -n $image ]] || die "server 与 worker 镜像不一致，不能保存发布记录"
+  read -r version dirty < <(schema_state)
+  rev=$(git -C "$repo_root" rev-parse --short HEAD 2>/dev/null || echo unknown)
+  name="trade-release-$(date -u +%Y%m%d-%H%M%S)"
+  tmp=$(mktemp)
+  config_env >"$tmp"
+  k create configmap "$name" \
+    --from-literal=kind="$kind" \
+    --from-literal=image="$image" \
+    --from-literal=schema="$version" \
+    --from-literal=created="$(date -u +%FT%TZ)" \
+    --from-literal=operator="${USER:-unknown}@$(hostname)" \
+    --from-literal=git-rev="$rev" \
+    --from-literal=note="$note" \
+    --from-file=config.env="$tmp" >/dev/null
+  rm -f "$tmp"
+  k label configmap "$name" trade-release=record >/dev/null
+  # 只保留最近若干条，最旧的先删。
+  record_names | head -n "-$records_keep" | while read -r old; do
+    k delete configmap "$old" --ignore-not-found >/dev/null
+  done
+  echo "$name"
+}
+
+# 当前运行状态（镜像 + 配置）是否与某条记录一致。
+matches_record() {
+  local name=$1 tmp
+  [[ "$(current_image)" == "$(record_field "$name" image)" ]] || return 1
+  tmp=$(mktemp)
+  record_field "$name" config.env >"$tmp"
+  if config_env | diff -q - "$tmp" >/dev/null; then
+    rm -f "$tmp"
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
+print_records() {
+  local n
+  printf '%-30s %-9s %-7s %-21s %s\n' RECORD KIND SCHEMA CREATED IMAGE
+  record_names | while read -r n; do
+    printf '%-30s %-9s %-7s %-21s %s\n' "$n" "$(record_field "$n" kind)" "$(record_field "$n" schema)" \
+      "$(record_field "$n" created)" "$(record_field "$n" image)"
+  done
+}
+
+# 用指定镜像运行一次对账 Job（只读业务数据，结果写入 reconciliation_runs）。
+# 返回 0 = 无 ERROR；2 = 有 ERROR；3 = 对账没能运行（如镜像不可用）。
+run_reconcile() {
+  local image=$1 job deadline reason failed code
+  [[ ${SKIP_RECONCILE:-} == 1 ]] && { log "已按 SKIP_RECONCILE=1 跳过对账"; return 0; }
+  job=$(k set image --local -f "$repo_root/deploy/k8s/reconcile.yaml" "*=$image" -o yaml |
+    k create -f - -o name)
+  log "对账任务 $job（镜像 $image）"
+  deadline=$((SECONDS + ${RECONCILE_TIMEOUT:-300}))
+  until k wait --for=condition=complete "$job" --timeout=5s >/dev/null 2>&1; do
+    failed=$(k get "$job" -o jsonpath='{.status.conditions[?(@.type=="Failed")].status}')
+    if [[ $failed == True ]]; then
+      k logs "$job" 2>/dev/null | tail -n 40 || true
+      code=$(k get pods -l "job-name=${job#job.batch/}" \
+        -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.exitCode}' 2>/dev/null || true)
+      if [[ $code == 2 ]]; then
+        return 2
+      fi
+      log "对账任务失败，未得到结果（日志见上）"
+      return 3
+    fi
+    reason=$(k get pods -l "job-name=${job#job.batch/}" \
+      -o jsonpath='{.items[0].status.containerStatuses[0].state.waiting.reason}' 2>/dev/null || true)
+    if [[ $reason == ErrImagePull || $reason == ImagePullBackOff || $reason == CreateContainerError || $SECONDS -ge $deadline ]]; then
+      log "对账任务无法运行（${reason:-超时}）。可用 RECONCILE_IMAGE=<含 /app/reconcile 的镜像> 指定对账镜像"
+      k delete "$job" --ignore-not-found >/dev/null
+      return 3
+    fi
+  done
+  k logs "$job" | tail -n 40
+  return 0
+}
+
+# 只把镜像与配置版本注解打到 Pod 模板上，然后逐个等待滚动完成（与 deploy.sh 相同的触发方式）。
+rollout_image() {
+  local image=$1 cause=$2 c config secret patch
+  config=$(k get configmap trade-config -o jsonpath='{.metadata.resourceVersion}')
+  secret=$(k get secret trade-secrets -o jsonpath='{.metadata.resourceVersion}')
+  for c in "${components[@]}"; do
+    patch="{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"trade-config-version\":\"$config-$secret\"}},\"spec\":{\"containers\":[{\"name\":\"$c\",\"image\":\"$image\"}]}}}}"
+    k patch deployment "$c" --type strategic -p "$patch" >/dev/null
+    k annotate deployment "$c" --overwrite kubernetes.io/change-cause="$cause" >/dev/null
+    k rollout status "deployment/$c" --timeout="${ROLLOUT_TIMEOUT:-300s}"
+  done
+}

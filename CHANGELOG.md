@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 升级与手动回滚脚本（`scripts/upgrade.sh`、`scripts/rollback.sh`）及 [Runbook](docs/runbooks/rollback.md)：发布锁、发布记录（镜像 + 配置 + 迁移版本）、发布后对账 Job；回滚恢复镜像与 `trade-config`，数据库迁移不回退。镜像增加 `/app/reconcile`。CI 检查迁移只做 Expand（`TestMigrationsAreExpandOnly`）。演练报告见 `docs/reports/2026-12-12-upgrade-rollback.md`。
 - K8s 优雅退出与探针演练报告（`docs/reports/`）。server 未就绪时响应带 `Connection: close`，keep-alive 客户端会换到就绪副本；关闭超时后取消剩余请求让事务回滚。worker 停机期间保持 `/healthz` 可用、`/readyz` 返回 503，超时后等待被取消的事务回滚再关闭连接池。
 - 单节点 K3s 部署清单与一键脚本，包含持久化中间件、发布前迁移 Job、滚动更新和健康探针。worker 可通过 `-health-addr` 单独开启健康检查。
 - CI 构建并扫描部署镜像，按 main 提交 SHA 或 `v0.2.x` 发布到 GHCR。可通过 `/healthz` 的 `version` 核对部署与回滚版本。

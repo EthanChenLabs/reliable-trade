@@ -53,8 +53,8 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: test -z "$(gofmt -l cmd internal migrations tests)" || (gofmt -l cmd internal migrations tests; exit 1)
-      - name: Check K3s deployment script
-        run: bash -n deploy/k8s/deploy.sh
+      - name: Check K3s deployment scripts
+        run: for f in deploy/k8s/deploy.sh scripts/upgrade.sh scripts/rollback.sh scripts/lib/release.sh; do bash -n "$f" || exit 1; done
       - name: vet
         run: go vet ./...
       - name: test (unit + integration)

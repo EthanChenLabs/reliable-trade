@@ -75,6 +75,6 @@ for component in server worker; do
   render "$component" | k patch --local -f - --type merge -o yaml \
     -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"trade-config-version\":\"$config-$secret\"}}}}}" |
     k apply -f -
-  k rollout status "deployment/$component" --timeout=300s
+  k rollout status "deployment/$component" --timeout="${ROLLOUT_TIMEOUT:-300s}"
 done
 k get pods,services
