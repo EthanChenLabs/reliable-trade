@@ -121,7 +121,7 @@ go run ./cmd/reconcile -from 2026-12-10T00:00:00+08:00 -to 2026-12-11T00:00:00+0
 
 退出码 0 = 无 ERROR；2 = 有 ERROR 级问题（`-strict` 时 WARN 也算）；1 = 运行失败。检查项与处理建议见 [对账说明](docs/architecture/reconciliation.md)。
 
-> 正在开发 [V0.2](https://github.com/EthanChenLabs/reliable-trade/milestone/1)。超时关单和模拟全额退款已实现，登录接口待实现。
+> 版本进度见 [V0.2 里程碑](https://github.com/EthanChenLabs/reliable-trade/milestone/1)。
 
 ## 文档
 
