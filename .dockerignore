@@ -2,6 +2,8 @@
 **
 !go.mod
 !go.sum
+!LICENSE
+!scripts/collect-image-licenses.sh
 !cmd/**/*.go
 !internal/**/*.go
 !migrations/*.go

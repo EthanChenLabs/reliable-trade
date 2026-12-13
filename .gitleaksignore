@@ -1,0 +1,7 @@
+# Test-only signing and config-validation fixtures in the original commit and its merge.
+2360bb002da3465495d6849d1412f403dc710584:internal/platform/auth/auth_test.go:generic-api-key:15
+2360bb002da3465495d6849d1412f403dc710584:internal/platform/config/config_test.go:generic-api-key:71
+2360bb002da3465495d6849d1412f403dc710584:internal/platform/config/config_test.go:generic-api-key:72
+2836d7ca13041af63c47223b78079293b2cdbbe2:internal/platform/auth/auth_test.go:generic-api-key:15
+2836d7ca13041af63c47223b78079293b2cdbbe2:internal/platform/config/config_test.go:generic-api-key:71
+2836d7ca13041af63c47223b78079293b2cdbbe2:internal/platform/config/config_test.go:generic-api-key:72
