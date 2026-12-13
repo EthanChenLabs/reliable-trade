@@ -175,6 +175,7 @@ curl -fsS localhost:8080/healthz  # 部署后核对 version，worker 查看日�
 - [数据模型与 ER 图](docs/architecture/data-model.md)
 - [对账说明](docs/architecture/reconciliation.md)
 - [持续下单负载与发布期间对账](tests/load/README.md)
+- [持续交易下的 K3s 滚动升级与回滚演练报告](docs/reports/2026-12-13-sustained-trade-release.md)
 - [架构决策记录](docs/adr/README.md)
 - [贡献指南](CONTRIBUTING.md)
 - [更新日志](CHANGELOG.md)
