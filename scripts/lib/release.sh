@@ -210,3 +210,21 @@ rollout_image() {
     k rollout status "deployment/$c" --timeout="${ROLLOUT_TIMEOUT:-300s}"
   done
 }
+
+# 网关路由（ADR 0005）：HTTPRoute server 的最后一条规则是默认规则，backendRefs 顺序为 [server-stable, server-canary]。
+# #46 会在它前面追加按租户匹配的规则。
+route_name=server
+route_exists() { k get httproute "$route_name" -o name >/dev/null 2>&1; }
+route_canary_weight() { k get httproute "$route_name" -o jsonpath='{.spec.rules[-1:].backendRefs[1].weight}'; }
+
+# route_set_canary_weight N：canary 权重设为 N，stable 为 100-N。用 JSON Patch 的 test 防止改错后端。
+route_set_canary_weight() {
+  local n=$1 i
+  i=$(k get httproute "$route_name" -o go-template='{{len .spec.rules}}' | awk '{print $1 - 1}')
+  k patch httproute "$route_name" --type json -p "[
+    {\"op\":\"test\",\"path\":\"/spec/rules/$i/backendRefs/0/name\",\"value\":\"server-stable\"},
+    {\"op\":\"test\",\"path\":\"/spec/rules/$i/backendRefs/1/name\",\"value\":\"server-canary\"},
+    {\"op\":\"replace\",\"path\":\"/spec/rules/$i/backendRefs/0/weight\",\"value\":$((100 - n))},
+    {\"op\":\"replace\",\"path\":\"/spec/rules/$i/backendRefs/1/weight\",\"value\":$n}]" >/dev/null
+  log "权重 stable=$((100 - n)) canary=$n"
+}

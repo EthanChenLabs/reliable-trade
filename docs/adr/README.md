@@ -19,3 +19,4 @@
 | [0001](0001-shared-table-multi-tenancy.md) | 多租户采用共享库共享表 + tenant_id | 已接受 | 2026-12-11 |
 | [0002](0002-modular-monolith-mysql-rabbitmq.md) | 第一阶段采用模块化单体 + MySQL + RabbitMQ | 已接受 | 2026-12-11 |
 | [0003](0003-refund-execution.md) | 模拟退款的领取与回调幂等 | 提议 | 2026-12-11 |
+| [0005](0005-gateway-api-traefik.md) | 网关采用 Gateway API（HTTPRoute），由 K3s 自带 Traefik 实现 | 提议 | 2026-12-13 |

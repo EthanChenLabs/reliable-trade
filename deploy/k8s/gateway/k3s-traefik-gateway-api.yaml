@@ -1,0 +1,18 @@
+# 集群级一次性配置：打开 K3s 自带 Traefik 的 Gateway API provider（ADR 0005）。
+# K3s 已随 traefik-crd 安装 Gateway API 标准通道的 CRD；本文件只改 Traefik 的 Helm 参数，
+# K3s 的 helm-controller 会自动升级 Traefik，并创建 GatewayClass `traefik`。
+#
+#   kubectl apply -f deploy/k8s/gateway/k3s-traefik-gateway-api.yaml
+#   kubectl wait --for=condition=Accepted gatewayclass/traefik --timeout=180s
+#
+# 已有自定义 HelmChartConfig 时，把 valuesContent 中的 providers 段合并进去，不要整份覆盖。
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    providers:
+      kubernetesGateway:
+        enabled: true

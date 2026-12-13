@@ -1,3 +1,6 @@
+# server：集群内部入口（演示 Job、port-forward 等），只选中 stable 副本。
+# server-stable / server-canary：网关按权重分流的两组后端（gateway/httproute.yaml，ADR 0005）。
+# canary 副本的 app 标签是 trade-server-canary，与 stable Deployment 的选择器不重叠。
 apiVersion: v1
 kind: Service
 metadata:
@@ -5,5 +8,27 @@ metadata:
 spec:
   type: ClusterIP
   selector: {app: trade-server}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: server-stable
+  labels: {track: stable}
+spec:
+  type: ClusterIP
+  selector: {app: trade-server}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: server-canary
+  labels: {track: canary}
+spec:
+  type: ClusterIP
+  selector: {app: trade-server-canary}
   ports:
     - {name: http, port: 8080, targetPort: http}

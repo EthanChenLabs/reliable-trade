@@ -13,7 +13,8 @@ spec:
     matchLabels: {app: trade-server}
   template:
     metadata:
-      labels: {app: trade-server}
+      # track 只用于区分；canary 由 deploy.sh 以本文件渲染为 server-canary（app: trade-server-canary）。
+      labels: {app: trade-server, track: stable}
     spec:
       automountServiceAccountToken: false
       serviceAccountName: trade

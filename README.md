@@ -116,7 +116,7 @@ kubectl -n reliable-trade port-forward service/server 18080:8080
 - 单节点 K3s、单副本 MySQL、Redis 和 RabbitMQ 都存在单点故障。已提交的演练报告覆盖本地故障和发布场景，生产容量与可用性尚未验证。
 - 支付和退款使用模拟渠道，退款仅支持全额。示例配置、演示密钥和数据只用于实验环境。
 - 多租户使用同库共享表。JWT、租户条件和集成测试用于校验访问隔离，当前部署共用数据库和中间件。
-- 目前发布策略为滚动更新和手动回滚。灰度流量控制、更多可观测性和复原演练见[路线图](docs/reliable-trade-plan.md)。
+- 发布策略为滚动更新、手动回滚，以及网关按权重手动分流的 stable / canary 灰度（`scripts/canary.sh`，见 [deploy/k8s](deploy/k8s/README.md#网关与-canary)）。按租户固定分流、指标驱动的自动中止和更多可观测性见[路线图](docs/reliable-trade-plan.md)。
 
 ## 文档与贡献
 

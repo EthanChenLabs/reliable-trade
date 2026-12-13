@@ -70,7 +70,15 @@ fi
 
 step "1/5 停止扩量"
 acquire_lock "$force"
-# 本实验环境没有灰度控制器；有 HPA 时先确认它不会在回滚过程中扩容新版本。
+# 灰度进行中时先把流量全部切回 stable（只改路由权重，canary 副本保留，事后用 scripts/canary.sh abort 缩容）。
+if route_exists; then
+  w=$(route_canary_weight)
+  if [[ -n $w && $w != 0 ]]; then
+    route_set_canary_weight 0
+    log "已把 canary 的 $w% 流量切回 stable。canary 副本保留，确认后执行 scripts/canary.sh abort"
+  fi
+fi
+# 有 HPA 时先确认它不会在回滚过程中扩容新版本。
 if [[ -n $(k get hpa -o name 2>/dev/null) ]]; then
   log "注意：命名空间里存在 HPA，回滚期间副本数可能变化：$(k get hpa -o name | tr '\n' ' ')"
 fi
