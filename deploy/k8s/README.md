@@ -103,7 +103,7 @@ scripts/canary.sh promote          # 升级 stable 与 worker，切回 stable �
 
 - stable 始终保持 2 个副本，canary 默认 1 个（`CANARY_REPLICAS`），所以中止时 stable 能立即接回全部流量。canary 权重超过 50% 时单个 canary 副本承担的请求多于每个 stable 副本，按需增加 `CANARY_REPLICAS`。
 - 分流策略是运行时状态，重复运行 `deploy.sh` 会保留当前设置。`canary.sh` 与 `upgrade.sh`/`rollback.sh` 共用发布锁；`abort` 拿不到锁时仍会把全部流量切回 stable，保留 canary 副本。
-- canary 只替换 server。worker 仍是 stable 版本，两个版本共用同一套 MySQL、Redis、RabbitMQ，新版本的迁移必须是 Expand 型（[Runbook](../../docs/runbooks/rollback.md)）。回调与消息的双版本兼容见 #47。
+- 灰度期间只部署 canary server，worker 保持 stable 版本，晋升时在 server 之后滚动更新。两个版本共用 MySQL、Redis 和 RabbitMQ，新版本的迁移必须是 Expand 型。回调路由和 worker 交接见[灰度期间的新旧版本共存](../../docs/runbooks/rollback.md#灰度期间的新旧版本共存)。
 - Service `server` 只选中 stable，供集群内访问（演示 Job、port-forward）。
 
 ### 按租户固定分流
