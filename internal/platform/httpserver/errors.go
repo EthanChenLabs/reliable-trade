@@ -8,6 +8,7 @@ import (
 
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/database"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/logger"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/metrics"
 )
 
 // Error 是可直接返回给客户端的业务错误：HTTP 状态码 + 稳定的错误码 + 可读信息。
@@ -38,6 +39,7 @@ func WriteError(c *gin.Context, err error) {
 		return
 	}
 	if database.IsDeadlock(err) {
+		metrics.DBLockConflicts.WithLabelValues(routeOf(c)).Inc()
 		logger.FromContext(c.Request.Context()).Warn("request hit lock contention", "error", err, "route", c.FullPath())
 		c.Header("Retry-After", "1")
 		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"code": "BUSY", "message": "resource busy, retry later"})
@@ -45,4 +47,17 @@ func WriteError(c *gin.Context, err error) {
 	}
 	logger.FromContext(c.Request.Context()).Error("request failed", "error", err, "route", c.FullPath())
 	c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"code": "INTERNAL", "message": "internal error"})
+}
+
+// ErrorCode 返回 WriteError 对该错误会使用的 HTTP 状态码与错误码，供业务指标分类。
+func ErrorCode(err error) (int, string) {
+	var e *Error
+	switch {
+	case errors.As(err, &e):
+		return e.Status, e.Code
+	case database.IsDeadlock(err):
+		return http.StatusServiceUnavailable, "BUSY"
+	default:
+		return http.StatusInternalServerError, "INTERNAL"
+	}
 }

@@ -100,25 +100,27 @@ func (m *Module) create(c *gin.Context) {
 }
 
 func (m *Module) mockCallback(c *gin.Context) {
-	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxCallbackBody))
-	if err != nil {
-		httpserver.WriteError(c, ErrInvalidCallback)
-		return
-	}
-	if !mockchannel.Verify(m.deps.Config.Payment.MockSecret, raw, c.GetHeader(mockchannel.SignatureHeader)) {
-		logger.FromContext(c.Request.Context()).Warn("payment callback signature invalid")
-		httpserver.WriteError(c, errInvalidSignature)
-		return
-	}
-	var n mockchannel.PaymentNotification
-	if err := json.Unmarshal(raw, &n); err != nil {
-		httpserver.WriteError(c, ErrInvalidCallback)
-		return
-	}
-	out, err := m.svc.HandlePaymentCallback(c.Request.Context(), m.deps.DB, raw, n)
+	out, err := m.handleMockCallback(c)
+	observeCallback(KindPayment, out, err)
 	if err != nil {
 		httpserver.WriteError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"result": out.Result, "reason": out.Reason})
+}
+
+func (m *Module) handleMockCallback(c *gin.Context) (CallbackOutcome, error) {
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxCallbackBody))
+	if err != nil {
+		return CallbackOutcome{}, ErrInvalidCallback
+	}
+	if !mockchannel.Verify(m.deps.Config.Payment.MockSecret, raw, c.GetHeader(mockchannel.SignatureHeader)) {
+		logger.FromContext(c.Request.Context()).Warn("payment callback signature invalid")
+		return CallbackOutcome{}, errInvalidSignature
+	}
+	var n mockchannel.PaymentNotification
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return CallbackOutcome{}, ErrInvalidCallback
+	}
+	return m.svc.HandlePaymentCallback(c.Request.Context(), m.deps.DB, raw, n)
 }

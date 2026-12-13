@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -45,6 +46,8 @@ type Conn struct {
 	ready   chan struct{} // 连接可用时为已关闭状态；断线时换成新的未关闭 channel
 	lastErr error         // 最近一次断线或重连失败的原因
 	pubCh   *amqp.Channel // Publish 复用的 channel
+
+	reconnects atomic.Uint64 // 断线后重连成功的次数（指标用）
 
 	closing   chan struct{}
 	closeOnce sync.Once
@@ -116,6 +119,7 @@ func (c *Conn) supervise(conn *amqp.Connection) {
 		if conn == nil {
 			return // Close 被调用
 		}
+		c.reconnects.Add(1)
 		c.setUp(conn)
 	}
 }
@@ -201,6 +205,20 @@ func (c *Conn) current() (*amqp.Connection, error) {
 		return nil, errors.New("rabbitmq disconnected, reconnecting")
 	}
 	return c.conn, nil
+}
+
+// Connected 报告当前连接是否可用（指标用，不做网络调用）。
+func (c *Conn) Connected() bool {
+	_, err := c.current()
+	return err == nil
+}
+
+// Reconnects 返回断线后重连成功的次数。
+func (c *Conn) Reconnects() uint64 {
+	if c == nil {
+		return 0
+	}
+	return c.reconnects.Load()
 }
 
 // Ping 检查连接是否可用（打开并关闭一个 channel）。断线重连期间返回错误，重连成功后自动恢复。

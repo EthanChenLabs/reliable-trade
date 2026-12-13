@@ -27,7 +27,7 @@ func NewEngine(env string, log *slog.Logger) *gin.Engine {
 	r := gin.New()
 	r.HandleMethodNotAllowed = true
 	_ = r.SetTrustedProxies(nil) // 默认不信任 X-Forwarded-For；接入网关后按需配置
-	r.Use(RequestID(log), AccessLog("/healthz", "/readyz"), Recovery())
+	r.Use(RequestID(log), Metrics("/healthz", "/readyz", "/metrics"), AccessLog("/healthz", "/readyz"), Recovery())
 	r.NoRoute(func(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"code": "NOT_FOUND", "message": "route not found"})
 	})

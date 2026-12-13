@@ -33,3 +33,21 @@ func TestWriteErrorStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorCode(t *testing.T) {
+	cases := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{&gomysql.MySQLError{Number: 1213}, http.StatusServiceUnavailable, "BUSY"},
+		{NewError(http.StatusConflict, "OUT_OF_STOCK", "x"), http.StatusConflict, "OUT_OF_STOCK"},
+		{fmt.Errorf("wrap: %w", ErrNotFound), http.StatusNotFound, "NOT_FOUND"},
+		{errors.New("boom"), http.StatusInternalServerError, "INTERNAL"},
+	}
+	for _, tc := range cases {
+		if status, code := ErrorCode(tc.err); status != tc.status || code != tc.code {
+			t.Errorf("%v: got %d %s", tc.err, status, code)
+		}
+	}
+}

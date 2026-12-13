@@ -24,7 +24,8 @@ var (
 )
 
 // HandleMockRefund 是 HTTP 回调和进程内模拟渠道共用的验签入口。
-func (s *Service) HandleMockRefund(ctx context.Context, db *gorm.DB, secret string, raw []byte, sig string) (CallbackOutcome, error) {
+func (s *Service) HandleMockRefund(ctx context.Context, db *gorm.DB, secret string, raw []byte, sig string) (out CallbackOutcome, err error) {
+	defer func() { observeCallback(KindRefund, out, err) }()
 	if !mockchannel.Verify(secret, raw, sig) {
 		return CallbackOutcome{}, errInvalidSignature
 	}

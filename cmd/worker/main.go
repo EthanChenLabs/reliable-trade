@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/EthanChenLabs/reliable-trade/internal/app"
 	"github.com/EthanChenLabs/reliable-trade/internal/inventory"
 	"github.com/EthanChenLabs/reliable-trade/internal/order"
@@ -21,6 +23,7 @@ import (
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/health"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/httpserver"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/logger"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/metrics"
 )
 
 var version = "dev"
@@ -34,7 +37,7 @@ func main() {
 
 func run() error {
 	configPath := flag.String("config", "", "配置文件路径（也可用 RT_CONFIG）")
-	healthAddr := flag.String("health-addr", "", "仅监听健康探针的地址，默认关闭")
+	healthAddr := flag.String("health-addr", "", "健康探针与 /metrics 的监听地址，默认关闭")
 	flag.Parse()
 
 	cfg, err := config.Load(*configPath)
@@ -58,6 +61,11 @@ func run() error {
 		}
 	}()
 
+	reg := metrics.Init(version, "worker")
+	if err := deps.RegisterMetrics(reg); err != nil {
+		return err
+	}
+
 	orders := order.NewService(inventory.NewService(), cfg.Order.PayTimeout)
 	payments := payment.NewService(orders)
 	orders.SetPaymentCloser(payments)
@@ -76,6 +84,8 @@ func run() error {
 		deps.RegisterHealthChecks(checker)
 		engine := httpserver.NewEngine(cfg.App.Env, log)
 		checker.Register(engine, version)
+		// 探针端口同时提供 /metrics；worker 没有业务路由，该端口不对外暴露。
+		engine.GET("/metrics", gin.WrapH(reg.Handler()))
 		httpCfg := cfg.HTTP
 		httpCfg.Addr = *healthAddr
 		probes := httpserver.New(httpCfg, engine, log)

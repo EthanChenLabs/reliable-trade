@@ -82,6 +82,9 @@ func TestReconnectAfterBrokerOutage(t *testing.T) {
 	// 模拟 broker 宕机
 	p.cut()
 	waitFor(t, 5*time.Second, "ping fails while broker is down", func() bool { return c.Ping(ctx) != nil })
+	if c.Connected() {
+		t.Fatal("Connected should report false while broker is down")
+	}
 	if err := c.Publish(ctx, "", queue, amqp.Publishing{Body: []byte("x")}); err == nil {
 		t.Fatal("publish should fail while disconnected")
 	}
@@ -90,6 +93,9 @@ func TestReconnectAfterBrokerOutage(t *testing.T) {
 	// broker 恢复：无需重启进程，Ping、消费者、发布都应恢复
 	p.restore()
 	waitFor(t, 10*time.Second, "ping recovers after broker is back", func() bool { return c.Ping(ctx) == nil })
+	if !c.Connected() || c.Reconnects() < 1 {
+		t.Fatalf("after reconnect: connected=%v reconnects=%d", c.Connected(), c.Reconnects())
+	}
 	waitGroupTimeout(t, &setups, 10*time.Second, "consumer re-subscribed")
 	publishUntilReceived(t, c, queue, "after", got)
 

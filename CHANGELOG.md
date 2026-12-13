@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 新增
+
+- Prometheus 指标：server 在独立端口 `:9090/metrics`（`RT_METRICS_ADDR`）导出，worker 在 `-health-addr` 探针端口导出。包含 HTTP 请求数 / 延迟直方图 / 状态码（按路由模板），下单结果、支付与退款回调结果、超时关单数量与积压、退款执行结果，MySQL 连接池、锁冲突（503 BUSY）、RabbitMQ 连接状态；所有 `rt_*` 指标带 `version` 标签。清单见 `docs/architecture/metrics.md`（#42）。
+
 ## [0.2.1] - 2026-12-13
 
 V0.2 里程碑收尾版本，计划作为仓库首次公开时的版本。镜像 `ghcr.io/ethanchenlabs/reliable-trade:v0.2.1` 在推送标签后由 CI 发布；日期以实际打标签当天为准。发布说明见 [docs/releases/v0.2.1.md](docs/releases/v0.2.1.md)。

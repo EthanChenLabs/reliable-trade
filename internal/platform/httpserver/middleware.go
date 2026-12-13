@@ -7,11 +7,13 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/logger"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/metrics"
 )
 
 // HeaderRequestID 是请求 ID 的 HTTP 头。
@@ -75,10 +77,7 @@ func AccessLog(skipPaths ...string) gin.HandlerFunc {
 		case status >= 400:
 			level = slog.LevelWarn
 		}
-		route := c.FullPath()
-		if route == "" {
-			route = "unmatched"
-		}
+		route := routeOf(c)
 		logger.FromContext(c.Request.Context()).Log(c.Request.Context(), level, "http request",
 			"method", c.Request.Method,
 			"route", route,
@@ -96,4 +95,37 @@ func Recovery() gin.HandlerFunc {
 		logger.FromContext(c.Request.Context()).Error("panic recovered", "error", err, "route", c.FullPath())
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"code": "INTERNAL", "message": "internal error"})
 	})
+}
+
+// routeOf 返回路由模板；未匹配任何路由时返回 "unmatched"，避免原始路径进入日志字段和指标标签。
+func routeOf(c *gin.Context) string {
+	if r := c.FullPath(); r != "" {
+		return r
+	}
+	return "unmatched"
+}
+
+// Metrics 记录请求数、耗时与在途数。标签只用方法、路由模板和状态码；skipPaths（探针）不计入。
+func Metrics(skipPaths ...string) gin.HandlerFunc {
+	skip := make(map[string]bool, len(skipPaths))
+	for _, p := range skipPaths {
+		skip[p] = true
+	}
+	return func(c *gin.Context) {
+		if skip[c.FullPath()] {
+			c.Next()
+			return
+		}
+		start := time.Now()
+		metrics.HTTPInFlight.Inc()
+		defer metrics.HTTPInFlight.Dec()
+		c.Next()
+		route := routeOf(c)
+		method := c.Request.Method
+		if route == "unmatched" {
+			method = "other" // 未匹配路由的方法由客户端任意指定，不作为标签值
+		}
+		metrics.HTTPRequests.WithLabelValues(method, route, strconv.Itoa(c.Writer.Status())).Inc()
+		metrics.HTTPDuration.WithLabelValues(method, route).Observe(time.Since(start).Seconds())
+	}
 }
