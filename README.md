@@ -174,6 +174,7 @@ curl -fsS localhost:8080/healthz  # 部署后核对 version，worker 查看日�
 - [核心状态机](docs/architecture/state-machines.md)
 - [数据模型与 ER 图](docs/architecture/data-model.md)
 - [对账说明](docs/architecture/reconciliation.md)
+- [持续下单负载与发布期间对账](tests/load/README.md)
 - [架构决策记录](docs/adr/README.md)
 - [贡献指南](CONTRIBUTING.md)
 - [更新日志](CHANGELOG.md)
