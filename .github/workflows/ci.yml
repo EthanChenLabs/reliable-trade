@@ -100,13 +100,13 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l cmd internal migrations tests)" || (gofmt -l cmd internal migrations tests; exit 1)
       - name: Check deployment and CI scripts
-        run: for f in deploy/k8s/deploy.sh scripts/upgrade.sh scripts/rollback.sh scripts/lib/release.sh scripts/ci-docs-only.sh; do bash -n "$f" || exit 1; done
+        run: for f in deploy/k8s/deploy.sh scripts/upgrade.sh scripts/rollback.sh scripts/lib/release.sh scripts/ci-docs-only.sh scripts/demo.sh; do bash -n "$f" || exit 1; done
       - name: vet
         run: go vet ./...
       - name: test (unit + integration)
         run: go test -race ./...
       - name: build
-        run: for c in server worker migrate devtool reconcile; do go build -o /dev/null ./cmd/$c; done
+        run: for c in server worker migrate devtool reconcile demo; do go build -o /dev/null ./cmd/$c; done
 
       - name: Build linux/amd64 image
         id: image
@@ -128,6 +128,7 @@ jobs:
           REF: ${{ steps.image.outputs.ref }}
         run: |
           docker run --rm --network host --entrypoint /app/migrate "$REF" version
+          docker run --rm --entrypoint /app/demo "$REF" -h
           docker run -d --network host --name server "$REF"
           trap 'docker logs server; docker logs worker; docker stop server worker' EXIT
           docker run -d --network host --name worker --entrypoint /app/worker "$REF" -health-addr=127.0.0.1:8081
