@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-13
+
+V0.2 里程碑收尾版本，计划作为仓库首次公开时的版本。镜像 `ghcr.io/ethanchenlabs/reliable-trade:v0.2.1` 在推送标签后由 CI 发布；日期以实际打标签当天为准。发布说明见 [docs/releases/v0.2.1.md](docs/releases/v0.2.1.md)。
+
+### 新增
+
+- 持续下单负载客户端（`tests/load/`）：按固定速率下单并模拟支付或取消，使用稳定的幂等键和渠道流水号重试，输出分阶段交易成功率、HTTP 成功率、P99，并逐笔比对客户端记录与 MySQL 中的订单、支付、回调和状态日志（#12）。
+- K3s 持续交易下的升级与回滚演练报告（`docs/reports/2026-12-13-sustained-trade-release.md`）：3 笔/秒持续 190 秒，570 笔交易逐笔匹配，升级后、回滚后、负载结束后三次对账均为 ERROR 0、WARN 0（#13）。
+- 双租户一键模拟交易与对账：镜像新增 `/app/demo`，`scripts/demo.sh compose|k8s` 初始化两个虚构租户的商品与库存，经注册/登录 API 创建账号并生成支付和取消订单，再按租户对账；示例配置放在 `configs/`，指南见 `docs/runbooks/demo.md`（#15）。
+- `SECURITY.md`（通过 GitHub 私密渠道报告漏洞）；PR、main 和发布标签均执行 Gitleaks 扫描，失败会阻止 `test` 汇总检查与镜像发布；镜像随附 Go 依赖的许可证与声明（`scripts/collect-image-licenses.sh`）。公开前核对记录见 `docs/reports/2026-12-13-release-security.md`（#16）。
+
+### 变更
+
+- README 重写：项目定位、两张架构图（模块部署、镜像发布流程）、Compose 与 K3s 快速开始、完整的注册→下单→模拟支付→对账示例、已知限制；配置与联调细节移到 `docs/runbooks/local-development.md`（#14）。
+- CI：纯 Markdown 的 PR 和 main 合并只做 `git diff --check` 与密钥扫描，跳过 Go 测试和镜像构建/发布；版本标签始终走全量；publish 仅在 build 成功时执行；PR 新提交会取消同一 PR 的旧运行，main 与标签的运行不会被取消。汇总检查名仍为 `test`。
+
 ## [0.2.0] - 2026-12-12
 
 首个带版本号的镜像 `ghcr.io/ethanchenlabs/reliable-trade:v0.2.0`，供 V0.2 压测与回滚演练使用。V0.2 里程碑尚未完成（压测、演练报告与公开门槛 #12–#17 仍在进行），本版本不是公开发布。
@@ -43,5 +59,6 @@
 - RabbitMQ 重启或网络中断后 server / worker 不会重连，`/readyz` 一直报 rabbitmq 失败直到手动重启进程：`mq.Conn` 改为后台监控连接并按指数退避（带抖动，`rabbitmq.reconnect_min` / `reconnect_max`，默认 500ms / 30s）自动重连，恢复后 `/readyz` 自动转为就绪；新增 `Consume`（断线后自动重建 channel 并重新声明、订阅）与 `Publish`（channel 失效自动重开），供后续消费者 / 发布者使用。测试通过可切断的 TCP 代理模拟 broker 宕机与恢复，CI 增加 RabbitMQ 服务。MySQL（database/sql 连接池）与 Redis（go-redis 连接池）本身会重建连接，已用真实重启验证无需改动
 - 取消订单与并发下单在库存预占表上死锁（混合负载测试复现）：释放 / 确认预占改为只按主键加锁，不再对 `(tenant_id, order_id)` 二级索引加 next-key 锁
 
-[Unreleased]: https://github.com/EthanChenLabs/reliable-trade/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/EthanChenLabs/reliable-trade/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/EthanChenLabs/reliable-trade/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/EthanChenLabs/reliable-trade/releases/tag/v0.2.0
