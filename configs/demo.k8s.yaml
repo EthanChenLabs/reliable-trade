@@ -31,6 +31,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
           envFrom:
+            # 占位名称：scripts/demo.sh 替换为 server 当前引用的 trade-config-<hash>
             - configMapRef: {name: trade-config}
           env:
             - name: MYSQL_PASSWORD

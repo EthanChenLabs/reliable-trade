@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 变更
+
+- 版本化 ConfigMap：`deploy/k8s/config.yaml` 的内容存为不可变 ConfigMap `trade-config-<hash>`，server、worker、迁移 Job 和演示 Job 引用具体名称，不再改写共享的 `trade-config`。发布失败时旧副本重启仍加载旧配置；配置校验错误在迁移 Job 这一步拦下，不改动应用。`upgrade.sh` / `rollback.sh` 和发布记录随之调整：回滚把 Pod 模板切回旧配置名（已回收时按记录重建），`kubectl rollout undo` 也会回到旧配置。发布成功后回收未被 Deployment、ReplicaSet、未结束的 Job 和发布记录引用的配置，另保留最新 5 份（`CONFIGS_KEEP`）；旧的共享 `trade-config` 在无人引用后自动删除（#41）。
+
 ## [0.2.1] - 2026-12-13
 
 V0.2 里程碑收尾版本，计划作为仓库首次公开时的版本。镜像 `ghcr.io/ethanchenlabs/reliable-trade:v0.2.1` 在推送标签后由 CI 发布；日期以实际打标签当天为准。发布说明见 [docs/releases/v0.2.1.md](docs/releases/v0.2.1.md)。

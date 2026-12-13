@@ -35,6 +35,7 @@ spec:
           ports:
             - {name: http, containerPort: 8080}
           envFrom:
+            # 占位名称：deploy.sh / upgrade.sh / rollback.sh 渲染时替换为 trade-config-<hash>
             - configMapRef: {name: trade-config}
           env:
             - name: MYSQL_PASSWORD
