@@ -68,7 +68,7 @@ curl -fsS http://127.0.0.1:18080/healthz
 curl -fsS http://127.0.0.1:18080/readyz
 ```
 
-server 监听 8080。worker 仅在传入 `-health-addr=:8081` 时开启探针端口，不提供业务路由或外部 Service。两个进程的 startup 和 liveness 均检查 `/healthz`，readiness 使用 `/readyz` 检查三个依赖。readiness 不控制 worker 的任务调度。
+server 监听 8080，指标在独立端口 9090（`/metrics`，未加入 Service）。worker 仅在传入 `-health-addr=:8081` 时开启探针端口（同时提供 `/metrics`），不提供业务路由或外部 Service。指标清单见 [docs/architecture/metrics.md](../../docs/architecture/metrics.md)。两个进程的 startup 和 liveness 均检查 `/healthz`，readiness 使用 `/readyz` 检查三个依赖。readiness 不控制 worker 的任务调度。
 
 终止宽限期为 35 秒，覆盖 kubelet 执行的 [preStop sleep](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/) 3 秒、server 摘流 3 秒和应用关闭超时 20 秒。无需在 distroless 镜像中安装 shell。
 

@@ -3,11 +3,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -19,6 +22,7 @@ import (
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/health"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/httpserver"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/logger"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/metrics"
 	"github.com/EthanChenLabs/reliable-trade/internal/user"
 )
 
@@ -57,6 +61,11 @@ func run() error {
 		}
 	}()
 
+	reg := metrics.Init(version, "server")
+	if err := deps.RegisterMetrics(reg); err != nil {
+		return err
+	}
+
 	checker := health.New(2 * time.Second)
 	deps.RegisterHealthChecks(checker)
 
@@ -87,8 +96,32 @@ func run() error {
 		cancelServe()
 	}()
 
+	// /metrics 在独立端口提供，不挂在业务引擎上；停机期间保持可抓取，业务服务退出后再关闭。
+	metricsCtx, stopMetrics := context.WithCancel(context.Background())
+	defer stopMetrics()
+	var metricsWG sync.WaitGroup
+	var metricsErr error
+	if cfg.Metrics.Addr != "" {
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", reg.Handler())
+		metricsCfg := cfg.HTTP
+		metricsCfg.Addr = cfg.Metrics.Addr
+		ms := httpserver.New(metricsCfg, mux, log)
+		metricsWG.Add(1)
+		go func() {
+			defer metricsWG.Done()
+			if err := ms.Run(metricsCtx, 2*time.Second); err != nil {
+				metricsErr = fmt.Errorf("metrics server: %w", err)
+				stop() // 指标端口监听失败时按正常流程停机，避免实例在不可观测状态下接流量。
+			}
+		}()
+	}
+
 	srv := httpserver.New(cfg.HTTP, engine, log)
-	if err := srv.Run(serveCtx, cfg.App.ShutdownTimeout); err != nil {
+	err = srv.Run(serveCtx, cfg.App.ShutdownTimeout)
+	stopMetrics()
+	metricsWG.Wait()
+	if err := errors.Join(err, metricsErr); err != nil {
 		return err
 	}
 	log.Info("server stopped")

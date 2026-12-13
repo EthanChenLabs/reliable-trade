@@ -33,6 +33,14 @@ func (s *Service) SystemScanExpired(ctx context.Context, db *gorm.DB, cutoff tim
 	return batch, err
 }
 
+// SystemCountExpired 统计已过截止时间仍待支付的订单数（跨租户，走 idx_orders_status_expires），用于积压指标。
+func (s *Service) SystemCountExpired(ctx context.Context, db *gorm.DB, cutoff time.Time) (int64, error) {
+	var n int64
+	err := db.WithContext(ctx).Model(&Order{}).
+		Where("status = ? AND expires_at <= ?", StatusPendingPayment, cutoff.UTC()).Count(&n).Error
+	return n, err
+}
+
 // CloseExpired 每单独立事务。扫描结果可能已过时，按主键锁定后重新检查状态和截止时间。
 // 其他 worker、取消或支付回调已先处理时返回 false。
 func (s *Service) CloseExpired(ctx context.Context, db *gorm.DB, candidate ExpiryCandidate) (bool, error) {

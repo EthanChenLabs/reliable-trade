@@ -21,6 +21,7 @@ import (
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/config"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/database"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/health"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/metrics"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/mq"
 )
 
@@ -91,6 +92,17 @@ func (d *Deps) RegisterHealthChecks(c *health.Checker) {
 	c.Add("mysql", d.logged("mysql", func(ctx context.Context) error { return database.Ping(ctx, d.DB) }))
 	c.Add("redis", d.logged("redis", func(ctx context.Context) error { return d.Redis.Ping(ctx).Err() }))
 	c.Add("rabbitmq", d.logged("rabbitmq", d.MQ.Ping))
+}
+
+// RegisterMetrics 导出 MySQL 连接池与 RabbitMQ 连接状态指标。
+func (d *Deps) RegisterMetrics(r *metrics.Registry) error {
+	sqlDB, err := d.DB.DB()
+	if err != nil {
+		return err
+	}
+	r.RegisterDB("mysql", sqlDB)
+	r.RegisterMQ(d.MQ)
+	return nil
 }
 
 func (d *Deps) logged(name string, fn health.CheckFunc) health.CheckFunc {

@@ -15,6 +15,7 @@ import (
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/auth"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/httpserver"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/idempotency"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/metrics"
 )
 
 // Module 实现 app.Module。
@@ -53,29 +54,52 @@ func MetaFrom(c *gin.Context) (uint64, Meta) {
 }
 
 func (m *Module) create(c *gin.Context) {
-	key, err := idempotency.Key(c)
+	replayed, err := m.doCreate(c)
+	observeCreate(replayed, err)
 	if err != nil {
 		httpserver.WriteError(c, err)
-		return
+	}
+}
+
+func (m *Module) doCreate(c *gin.Context) (bool, error) {
+	key, err := idempotency.Key(c)
+	if err != nil {
+		return false, err
 	}
 	var req createRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpserver.WriteError(c, httpserver.NewError(http.StatusBadRequest, "INVALID_ARGUMENT", "invalid JSON body"))
-		return
+		return false, httpserver.NewError(http.StatusBadRequest, "INVALID_ARGUMENT", "invalid JSON body")
 	}
 	uid, meta := MetaFrom(c)
 	v, replayed, err := m.svc.Create(c.Request.Context(), m.deps.DB,
 		CreateInput{UserID: uid, IdempotencyKey: key, Lines: req.Items, Meta: meta})
 	if err != nil {
-		httpserver.WriteError(c, err)
-		return
+		return false, err
 	}
 	if replayed {
 		c.Header(idempotency.ReplayedHeader, "true")
 		c.JSON(http.StatusOK, v)
-		return
+		return true, nil
 	}
 	c.JSON(http.StatusCreated, v)
+	return false, nil
+}
+
+// observeCreate 按结果分类计数：success / replayed / rejected（4xx）/ error（5xx，含 BUSY）。
+func observeCreate(replayed bool, err error) {
+	switch {
+	case err == nil && replayed:
+		metrics.OrderCreate.WithLabelValues("replayed", "").Inc()
+	case err == nil:
+		metrics.OrderCreate.WithLabelValues("success", "").Inc()
+	default:
+		status, code := httpserver.ErrorCode(err)
+		result := "rejected"
+		if status >= http.StatusInternalServerError {
+			result = "error"
+		}
+		metrics.OrderCreate.WithLabelValues(result, code).Inc()
+	}
 }
 
 func (m *Module) get(c *gin.Context) {

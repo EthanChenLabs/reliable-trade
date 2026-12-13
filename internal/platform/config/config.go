@@ -20,6 +20,7 @@ import (
 type Config struct {
 	App      AppConfig      `yaml:"app"`
 	HTTP     HTTPConfig     `yaml:"http"`
+	Metrics  MetricsConfig  `yaml:"metrics"`
 	Log      LogConfig      `yaml:"log"`
 	MySQL    MySQLConfig    `yaml:"mysql"`
 	Redis    RedisConfig    `yaml:"redis"`
@@ -45,6 +46,13 @@ type HTTPConfig struct {
 	ReadTimeout       time.Duration `yaml:"read_timeout"`
 	WriteTimeout      time.Duration `yaml:"write_timeout"`
 	IdleTimeout       time.Duration `yaml:"idle_timeout"`
+}
+
+// MetricsConfig 配置 server 的 /metrics 独立监听端口（不经业务入口暴露）。
+// worker 不使用此项，/metrics 挂在 -health-addr 探针端口上。
+type MetricsConfig struct {
+	// Addr 为空表示不开启。
+	Addr string `yaml:"addr"`
 }
 
 type LogConfig struct {
@@ -115,7 +123,8 @@ func Default() Config {
 			WriteTimeout:      15 * time.Second,
 			IdleTimeout:       60 * time.Second,
 		},
-		Log: LogConfig{Level: "info", Format: "json"},
+		Metrics: MetricsConfig{Addr: ":9090"},
+		Log:     LogConfig{Level: "info", Format: "json"},
 		MySQL: MySQLConfig{
 			DSN:                "rt:rt@tcp(127.0.0.1:3306)/reliable_trade?parseTime=true&loc=UTC&charset=utf8mb4&collation=utf8mb4_0900_ai_ci",
 			MaxOpenConns:       20,
@@ -163,6 +172,9 @@ func (c Config) Validate() error {
 	var errs []error
 	if c.HTTP.Addr == "" {
 		errs = append(errs, errors.New("http.addr is required"))
+	}
+	if c.Metrics.Addr != "" && c.Metrics.Addr == c.HTTP.Addr {
+		errs = append(errs, errors.New("metrics.addr must differ from http.addr"))
 	}
 	if c.MySQL.DSN == "" {
 		errs = append(errs, errors.New("mysql.dsn is required"))
@@ -255,6 +267,8 @@ func applyEnv(c *Config, lookup lookupFunc) error {
 	dur("RT_HTTP_READ_TIMEOUT", &c.HTTP.ReadTimeout)
 	dur("RT_HTTP_WRITE_TIMEOUT", &c.HTTP.WriteTimeout)
 	dur("RT_HTTP_IDLE_TIMEOUT", &c.HTTP.IdleTimeout)
+
+	str("RT_METRICS_ADDR", &c.Metrics.Addr)
 
 	str("RT_LOG_LEVEL", &c.Log.Level)
 	str("RT_LOG_FORMAT", &c.Log.Format)

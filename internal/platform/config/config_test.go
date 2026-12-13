@@ -101,6 +101,19 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestMetricsAddr(t *testing.T) {
+	t.Setenv("RT_METRICS_ADDR", "")
+	cfg, err := Load("")
+	if err != nil || cfg.Metrics.Addr != "" {
+		t.Fatalf("empty RT_METRICS_ADDR should disable metrics: addr=%q err=%v", cfg.Metrics.Addr, err)
+	}
+	cfg = Default()
+	cfg.Metrics.Addr = cfg.HTTP.Addr
+	if cfg.Validate() == nil {
+		t.Fatal("metrics.addr equal to http.addr should be rejected")
+	}
+}
+
 func TestValidateRejectsDevSecretsInProd(t *testing.T) {
 	cfg := Default()
 	cfg.App.Env = "prod"
