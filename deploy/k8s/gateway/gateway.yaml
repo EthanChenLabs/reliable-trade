@@ -1,0 +1,14 @@
+# 应用命名空间内的 Gateway，由 K3s 自带 Traefik 实现（GatewayClass traefik，先应用 k3s-traefik-gateway-api.yaml）。
+# 监听端口必须等于 Traefik 的 web 入口（容器内 8000，对外经 Service traefik 的 80 端口暴露）。
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: trade-gateway
+spec:
+  gatewayClassName: traefik
+  listeners:
+    - name: web
+      protocol: HTTP
+      port: 8000
+      allowedRoutes:
+        namespaces: {from: Same}

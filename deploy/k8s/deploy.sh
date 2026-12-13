@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # 单节点实验环境。只操作选定的上下文和命名空间。
+#   TRACK=stable（默认）：迁移 → Service / 网关路由 → 滚动更新 server、worker。
+#   TRACK=canary：迁移 → 把 server.yaml 渲染为 server-canary（CANARY_REPLICAS 个副本）并等待就绪，不动 stable 与 worker，
+#                 也不改网关权重；由 scripts/canary.sh start 调用。
 set -euo pipefail
 cd "$(dirname "$0")"
 context=${KUBE_CONTEXT:-$(kubectl config current-context)}
 namespace=${NAMESPACE:-reliable-trade}
 image=${IMAGE:-ghcr.io/ethanchenlabs/reliable-trade:$(git rev-parse HEAD)}
-echo "context=$context namespace=$namespace image=$image"
+track=${TRACK:-stable}
+case $track in stable|canary) ;; *) echo "TRACK 只能是 stable 或 canary" >&2; exit 1 ;; esac
+echo "context=$context namespace=$namespace image=$image track=$track"
 k() { kubectl --context "$context" --namespace "$namespace" "$@"; }
 # shellcheck source=../../scripts/lib/config.sh
 source ../../scripts/lib/config.sh
@@ -61,6 +66,20 @@ config=$(ensure_config "$config_tmp")
 rm -f "$config_tmp"
 echo "配置 $config"
 
+# 网关（ADR 0005）：集群已启用 Gateway API 的 Traefik（GatewayClass $GATEWAY_CLASS）时应用 Gateway，
+# 路由只在不存在时创建，保留 scripts/canary.sh 调整过的权重。未启用时跳过，集群内仍可经 Service server 访问。
+apply_gateway() {
+  local class=${GATEWAY_CLASS:-traefik}
+  if ! kubectl --context "$context" get gatewayclass "$class" -o name >/dev/null 2>&1; then
+    echo "未找到 GatewayClass $class，跳过网关。启用方法见 deploy/k8s/README.md「网关与 canary」" >&2
+    return 0
+  fi
+  k patch --local -f gateway/gateway.yaml --type merge -o yaml -p "{\"spec\":{\"gatewayClassName\":\"$class\"}}" | k apply -f -
+  if ! k get httproute server -o name >/dev/null 2>&1; then
+    k create -f gateway/httproute.yaml
+  fi
+}
+
 # 使用 generateName 保留各次迁移的结果。失败时不更改运行中的应用。
 render() { k set image --local -f "$1.yaml" "*=$image" -o yaml | k patch --local -f - -o yaml -p "$2"; }
 job=$(render migrate "$(config_patch migrate "$config")" | k create -f - -o name)
@@ -78,10 +97,23 @@ done
 k logs "$job"
 
 k apply -f service.yaml
+apply_gateway
 secret=$(k get secret trade-secrets -o jsonpath='{.metadata.resourceVersion}')
+annotations="\"metadata\":{\"annotations\":{\"trade-secret-version\":\"$secret\"}}"
+if [[ $track == canary ]]; then
+  # canary 与 stable 共用 server.yaml，只改名称、副本数和 app 标签（选择器不重叠，见 service.yaml）。
+  canary_labels='{"app":"trade-server-canary","track":"canary"}'
+  render server "$(config_patch server "$config" "\"metadata\":{\"labels\":$canary_labels,\"annotations\":{\"trade-secret-version\":\"$secret\"}}")" |
+    k patch --local -f - --type merge -o yaml -p "{\"metadata\":{\"name\":\"server-canary\",\"labels\":{\"track\":\"canary\"}},\"spec\":{\"replicas\":${CANARY_REPLICAS:-1},\"selector\":{\"matchLabels\":{\"app\":\"trade-server-canary\"}}}}" |
+    k apply -f -
+  k rollout status deployment/server-canary --timeout="${ROLLOUT_TIMEOUT:-300s}"
+  gc_configs
+  k get pods -l 'app in (trade-server,trade-server-canary)'
+  exit 0
+fi
 for component in server worker; do
   # 配置名变化本身就会触发滚动更新；Secret 仍是共享的，用注解记录其版本以便轮换后重建 Pod。
-  render "$component" "$(config_patch "$component" "$config" "\"metadata\":{\"annotations\":{\"trade-secret-version\":\"$secret\"}}")" |
+  render "$component" "$(config_patch "$component" "$config" "$annotations")" |
     k apply -f -
   k rollout status "deployment/$component" --timeout="${ROLLOUT_TIMEOUT:-300s}"
 done

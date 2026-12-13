@@ -74,6 +74,38 @@ server 监听 8080，指标在独立端口 9090（`/metrics`，未加入 Service
 
 worker 收到 SIGTERM 后 `/readyz` 返回 503，`/healthz` 保持 200 直到当前批次完成；超过关闭超时会取消在途事务并再等最多 5 秒让其回滚，合计 28 秒，仍在宽限期内。server 未就绪（依赖失败或摘流中）时响应带 `Connection: close`，让 keep-alive 客户端换到其他副本。修改 `RT_APP_SHUTDOWN_TIMEOUT` 或 `RT_APP_DRAIN_DELAY` 时同步调整 `terminationGracePeriodSeconds`。演练结果见 [docs/reports/2026-12-12-graceful-shutdown-probes.md](../../docs/reports/2026-12-12-graceful-shutdown-probes.md)。
 
+## 网关与 canary
+
+入口是 Gateway API 的 `Gateway trade-gateway` + `HTTPRoute server`，由 K3s 自带的 Traefik 实现，按权重把请求分给 `server-stable` 与 `server-canary` 两组 Service。选型理由见 [ADR 0005](../../docs/adr/0005-gateway-api-traefik.md)。
+
+**一次性启用**（集群级，K3s 已自带 Gateway API CRD）：
+
+```bash
+kubectl apply -f deploy/k8s/gateway/k3s-traefik-gateway-api.yaml
+kubectl wait --for=condition=Accepted gatewayclass/traefik --timeout=180s
+```
+
+之后运行 `deploy.sh` 会创建 Gateway 和路由（初始权重 stable 100 / canary 0）。没有 GatewayClass `traefik` 时脚本跳过网关并提示，其他步骤不受影响；用其他实现时设 `GATEWAY_CLASS`。Gateway 监听 Traefik 的 web 入口，经 K3s 的 `traefik` LoadBalancer Service 暴露在节点 80 端口：
+
+```bash
+curl -fsS http://<节点 IP>/healthz          # version 字段显示命中的版本
+```
+
+**灰度流程**（`scripts/canary.sh`，在目标版本的代码目录里运行）：
+
+```bash
+scripts/canary.sh start ghcr.io/ethanchenlabs/reliable-trade:<新版本>   # 迁移 + 部署 server-canary，权重保持 0
+scripts/canary.sh weight 10        # stable 90 / canary 10，可多次调整
+scripts/canary.sh status
+scripts/canary.sh abort            # 出问题：权重归 0，等待 10 秒后把 canary 缩到 0
+scripts/canary.sh promote          # 没问题：upgrade.sh 把 stable 与 worker 升到 canary 镜像，然后权重归 0、canary 缩到 0
+```
+
+- stable 始终保持 2 个副本，canary 默认 1 个（`CANARY_REPLICAS`），所以中止时 stable 能立即接回全部流量。canary 权重超过 50% 时单个 canary 副本承担的请求多于每个 stable 副本，按需增加 `CANARY_REPLICAS`。
+- 权重是运行时状态，重复运行 `deploy.sh` 不会改回 100/0。`canary.sh` 与 `upgrade.sh`/`rollback.sh` 共用发布锁；`abort` 拿不到锁时仍会把权重归 0（止损优先），但不缩容。
+- canary 只替换 server。worker 仍是 stable 版本，两个版本共用同一套 MySQL、Redis、RabbitMQ，新版本的迁移必须是 Expand 型（[Runbook](../../docs/runbooks/rollback.md)）。回调与消息的双版本兼容见 #47。
+- Service `server` 只选中 stable，供集群内访问（演示 Job、port-forward）。
+
 ## 升级与回滚
 
 首次安装之后，用 `scripts/upgrade.sh [IMAGE]` 升级、`scripts/rollback.sh` 回滚。两个脚本在 `deploy.sh` 外加了发布锁、发布记录（镜像 + 配置名与内容 + 迁移版本）和发布后对账 Job（`reconcile.yaml`）。回滚只回退镜像与配置，数据库迁移不回退。步骤、验证点和迁移兼容规则见 [Runbook：升级与回滚](../../docs/runbooks/rollback.md)。
