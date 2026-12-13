@@ -100,6 +100,15 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
 
+  demo:
+    profiles: [demo]
+    image: reliable-trade:${VERSION:-dev}
+    entrypoint: ["/app/demo"]
+    command: ["-api", "http://server:8080", "-orders", "${DEMO_ORDERS:-6}"]
+    environment:
+      <<: *app-env
+      RT_DEMO_PASSWORD:
+
 volumes:
   mysql-data:
   redis-data:

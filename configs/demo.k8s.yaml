@@ -1,0 +1,46 @@
+# Run via scripts/demo.sh k8s to select the deployed server image.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: trade-demo-
+  labels: {app: trade-demo}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 150
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: {app: trade-demo}
+    spec:
+      automountServiceAccountToken: false
+      serviceAccountName: trade
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      restartPolicy: Never
+      containers:
+        - name: demo
+          image: reliable-trade:dev
+          imagePullPolicy: IfNotPresent
+          command: ["/app/demo"]
+          args: ["-api", "http://server:8080", "-orders", "6"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          envFrom:
+            - configMapRef: {name: trade-config}
+          env:
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: trade-secrets, key: MYSQL_PASSWORD}
+            - name: RT_MYSQL_DSN
+              value: "rt:$(MYSQL_PASSWORD)@tcp(mysql:3306)/reliable_trade?parseTime=true&loc=UTC&charset=utf8mb4&collation=utf8mb4_0900_ai_ci"
+            - name: RT_PAYMENT_MOCK_SECRET
+              valueFrom:
+                secretKeyRef: {name: trade-secrets, key: RT_PAYMENT_MOCK_SECRET}
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}

@@ -42,6 +42,8 @@ PR 会构建和扫描镜像。推送到 `main` 时按完整 Git SHA 发布，`v0
 
 ## 快速开始
 
+想直接体验两个租户的订单、模拟支付和对账，可运行 `bash scripts/demo.sh compose`。K3s 已部署含演示入口的镜像后，也可运行 `bash scripts/demo.sh k8s`。配置、验收字段及排查入口见[一键模拟交易](docs/runbooks/demo.md)。
+
 ### 用 Docker Compose 启动
 
 需要 Docker（含 Compose v2）。在仓库根目录运行，全套服务会等待 MySQL 就绪并自动执行迁移。

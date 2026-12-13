@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-# 一个镜像包含 server / worker / migrate / reconcile 四个二进制，由启动命令选择。
+# 同一镜像包含 server / worker / migrate / reconcile / demo，由启动命令选择。
 
 FROM golang:1.26-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS build
 WORKDIR /src
@@ -9,7 +9,7 @@ RUN go mod download
 COPY . .
 ARG VERSION=dev
 RUN go mod verify && go build -mod=readonly -buildvcs=false \
-    -ldflags "-s -w -X main.version=${VERSION}" -o /out/ ./cmd/server ./cmd/worker ./cmd/migrate ./cmd/reconcile
+    -ldflags "-s -w -X main.version=${VERSION}" -o /out/ ./cmd/server ./cmd/worker ./cmd/migrate ./cmd/reconcile ./cmd/demo
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 ARG VERSION=dev
