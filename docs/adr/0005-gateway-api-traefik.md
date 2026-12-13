@@ -23,15 +23,9 @@ V0.3 要让 stable 与 canary 两个版本同时在线，由网关按权重分�
 - `HTTPRoute server` 的默认规则把 `/` 按 `backendRefs` 的 `weight` 分到两组 Service，顺序固定为 `[stable, canary]`。权重是运行时状态：部署脚本只在路由不存在时创建，之后由 `scripts/canary.sh weight N` 修改（#48 起改由 Rollouts 控制器修改）。
 - stable 在整个灰度过程中保持原副本数，随时能接回 100% 流量；canary 副本数独立设置。
 
-### 与 #46 的配合（方向，细节由 #46 的 ADR 定）
+### 与 #46 的配合
 
-`HTTPRoute` 原生支持按 header 匹配，且精确匹配的规则优先于默认规则。网关本身不校验 JWT，因此计划采用「网关按提示路由，应用校验提示」：
-
-1. 路由提示：在默认规则之前追加 `matches: headers: X-Tenant-ID=<id>` 的规则，指向 `server-canary`（或 stable）。
-2. 应用校验：server 中间件在 JWT 验证通过后，若请求带 `X-Tenant-ID`，必须与 JWT 中的租户一致，否则拒绝。这样伪造 header 最多把自己的请求送到另一个版本，不能越权访问其他租户的数据。
-3. 未带 header 的请求（包括登录、回调）按默认权重分流。
-
-如果以后需要由网关直接根据 JWT 选择后端，可以在网关前加一个验证 JWT 并写入可信 header 的认证层（Traefik `ForwardAuth` 发生在路由匹配之后，不能直接用于选后端，这一点需要在 #46 中验证）。
+按租户分流时，根路由将流量交给租户路由代理。代理验证 JWT 后直接选择 stable 或 canary，切回原生权重模式时由 Traefik 直接选择后端。信任边界及中止流程见 [ADR 0006](0006-tenant-canary-routing.md)。
 
 ### 与 #48 的配合
 
@@ -49,4 +43,4 @@ Argo Rollouts 的 [Gateway API 插件](https://rollouts-plugin-trafficrouter-gat
 
 - 正面：权重分流、按 header 分流、未来的 Rollouts 都落在同一个 `HTTPRoute` 上；演练显示权重比例与配置一致，切换权重、中止和晋升时请求零失败（[演练报告](../reports/2026-12-13-gateway-canary-weights.md)）。
 - 负面：每个集群需要先启用 Gateway API 的实现（K3s 用 `deploy/k8s/gateway/k3s-traefik-gateway-api.yaml`）；未启用时 `deploy.sh` 跳过网关，只能经集群内 Service 访问。canary 只覆盖 server，worker 与回调的双版本兼容在 #47 处理。
-- 跟进：#46 验证 header 路由与应用侧校验；#48 安装 Rollouts 与 Gateway API 插件、把 Deployment 换为 Rollout；生产环境需补 TLS 监听和主机名。
+- 跟进：#48 安装 Rollouts 与 Gateway API 插件、把 Deployment 换为 Rollout，并衔接 ADR 0006 的租户策略；生产环境需补 TLS 监听和主机名。

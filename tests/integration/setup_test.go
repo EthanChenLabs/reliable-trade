@@ -240,8 +240,13 @@ func (f *fixture) mustCreatePayment(t *testing.T, orderNo string) string {
 
 func callback(t *testing.T, n mockchannel.PaymentNotification, secret string) resp {
 	t.Helper()
+	return callbackURL(t, env.srv.URL, n, secret)
+}
+
+func callbackURL(t *testing.T, base string, n mockchannel.PaymentNotification, secret string) resp {
+	t.Helper()
 	body, sig := mockchannel.Encode(secret, n)
-	req, _ := http.NewRequest(http.MethodPost, env.srv.URL+"/api/v1/payments/callbacks/mock", bytes.NewReader(body))
+	req, _ := http.NewRequest(http.MethodPost, base+"/api/v1/payments/callbacks/mock", bytes.NewReader(body))
 	req.Header.Set(mockchannel.SignatureHeader, sig)
 	r, err := http.DefaultClient.Do(req)
 	if err != nil {

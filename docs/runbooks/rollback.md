@@ -19,7 +19,7 @@
 | `scripts/rollback.sh --list` | 列出发布记录 |
 | `scripts/rollback.sh --to <记录>` | 回到指定记录，可跨多个版本 |
 | `scripts/rollback.sh --image <镜像>` | 没有可用记录时，只换镜像、保留当前配置 |
-| `scripts/canary.sh start/weight/abort/promote` | stable / canary 双版本按权重分流（见 [deploy/k8s「网关与 canary」](../../deploy/k8s/README.md#网关与-canary)） |
+| `scripts/canary.sh start/weight/tenant/abort/promote` | stable / canary 双版本按权重或租户分流（见 [deploy/k8s「网关与 canary」](../../deploy/k8s/README.md#网关与-canary)） |
 
 **版本化配置**：`deploy/k8s/config.yaml` 是配置的唯一来源，但集群里不再有被反复改写的共享 `trade-config`。每份内容保存为一个不可变 ConfigMap `trade-config-<hash>`（标签 `trade-config=versioned`，hash 取排序后 `KEY=VALUE` 行的 SHA-256 前 10 位），server、worker 和迁移 Job 的 Pod 模板引用具体名称。所以：
 
@@ -37,6 +37,14 @@
 公共环境变量：`KUBE_CONTEXT`、`NAMESPACE`（同 `deploy.sh`），`ROLLOUT_TIMEOUT`（每个 Deployment 等待滚动完成的时间，默认 `300s`），`CONFIGS_KEEP`，`SKIP_RECONCILE=1`，`RECONCILE_IMAGE`。
 
 退出码：`0` 成功；`1` 前置检查或发布失败；`2` 发布或回滚已完成，但对账发现 ERROR 或没能运行，需要人工判断。
+
+## 灰度期间的新旧版本共存
+
+- **支付和退款回调**经过相同的网关入口。租户分流模式下，渠道回调没有业务 JWT，进入 stable；按请求权重分流时，首次投递和重投可能分别命中两个版本。两版共享模拟渠道签名密钥和 MySQL，保持回调 URL、签名原文、字段语义与渠道流水去重键兼容。已成功处理的回调在另一版本重投时仍返回 `200 DUPLICATE`。网关切换前后都按原渠道流水重投。
+- **worker** 在 `canary.sh start`、`weight` 和 `tenant` 阶段继续运行 stable 镜像。晋升先滚动更新 `server`，再更新唯一的 worker Deployment。`maxSurge: 1` 允许新旧 worker 短时并行，关单通过事务行锁和状态复核去重，退款通过领取事务、尝试序号和确定性的渠道流水去重。晋升前中止只切回流量并缩容 canary；晋升部分完成时，按发布记录一起恢复 server 与 worker 的镜像和配置。
+- **RabbitMQ** 在 V0.3 为应用连接、健康检查与 worker 心跳提供服务。关单和退款任务由 MySQL 扫描和领取，当前发布路径的兼容面是共享表、任务状态与回调协议。业务发布和消费、消息格式版本、持久化投递与消费幂等归入 V0.4 的 Outbox 与 MQ 演进。
+
+发布前分别向新旧版本提交对方创建的支付和退款，并向另一版本重投同一签名报文。验证每笔只有一次状态推进，检查库存守恒及对账 `ERROR 0`。验证 worker 交接时，同时检查待关订单与待退款任务是否全部进入预期终态。见 [双版本共存演练](../reports/2026-12-13-version-coexistence.md)。
 
 ## 升级
 
@@ -99,7 +107,7 @@ scripts/rollback.sh --yes      # 不询问
 
 脚本按以下顺序执行：
 
-1. **停止扩量**：取得发布锁，阻止新的升级；网关上 canary 权重不为 0 时先把流量全部切回 stable（canary 副本保留，确认后 `scripts/canary.sh abort`）；如果 Deployment 被暂停则恢复（暂停状态下无法回滚）；有 HPA 时给出提示。
+1. **停止扩量**：取得发布锁，阻止新的升级；按权重或租户灰度时先把流量全部切回 stable（canary 副本保留，确认后 `scripts/canary.sh abort`）；如果 Deployment 被暂停则恢复（暂停状态下无法回滚）；有 HPA 时给出提示。
 2. **检查数据库**：迁移版本为 dirty 时停止，按「迁移失败」处理。比目标版本多出的迁移保留不动，并列出版本号。
 3. **准备配置**：找到记录对应的 `trade-config-<hash>`；如果已被回收，按记录内容重建（内容相同则名称相同）。不改写任何现有 ConfigMap。
 4. **回退镜像与配置**：server、worker 的 Pod 模板依次切到目标镜像和配置名，等待就绪。仍是 `maxUnavailable: 0`，旧版本副本在新 Pod 就绪前一直服务。
@@ -127,7 +135,7 @@ scripts/rollback.sh --yes      # 不询问
 | 迁移 Job 失败或超时 | 未改动，仍是旧版本 | 见「迁移失败」。不需要回滚应用 |
 | 迁移 Job 报配置校验错误 | 未改动，仍是旧版本 + 旧配置 | 修正 `config.yaml` 后重新升级 |
 | 新 Pod CrashLoopBackOff / ErrImagePull，`upgrade.sh` 报告部分发布 | 旧副本服务中，仍引用旧配置 | 查明原因后 `scripts/rollback.sh` |
-| 灰度中 canary 指标异常 | stable 未变，canary 承担部分流量 | `scripts/canary.sh abort`（权重归 0 后缩容 canary），不需要回滚 stable |
+| 灰度中 canary 指标异常 | stable 未变，canary 承担部分流量 | `scripts/canary.sh abort`（流量切回 stable 后缩容 canary） |
 | 升级成功，观察期发现问题 | 新版本 | `scripts/rollback.sh` |
 | 有人手动改了镜像或配置 | 与最新记录不一致 | `scripts/rollback.sh` 回到最新记录 |
 | 脚本报告「另一个发布正在进行」 | — | 确认持锁的进程已经结束（锁里写了主机与 pid），再 `scripts/rollback.sh --force` |
