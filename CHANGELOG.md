@@ -20,6 +20,10 @@ V0.2 里程碑收尾版本，计划作为仓库首次公开时的版本。镜像
 - README 重写：项目定位、两张架构图（模块部署、镜像发布流程）、Compose 与 K3s 快速开始、完整的注册→下单→模拟支付→对账示例、已知限制；配置与联调细节移到 `docs/runbooks/local-development.md`（#14）。
 - CI：纯 Markdown 的 PR 和 main 合并只做 `git diff --check` 与密钥扫描，跳过 Go 测试和镜像构建/发布；版本标签始终走全量；publish 仅在 build 成功时执行；PR 新提交会取消同一 PR 的旧运行，main 与标签的运行不会被取消。汇总检查名仍为 `test`。
 
+### 修复
+
+- 推送版本标签时 `docs` job 被跳过，跳过状态沿 `needs` 链传到 `publish`，导致标签镜像不推送到 GHCR（#36 引入）。`publish` 改为 `!cancelled()` 下判断 `test` 与 `build` 均成功。
+
 ## [0.2.0] - 2026-12-12
 
 首个带版本号的镜像 `ghcr.io/ethanchenlabs/reliable-trade:v0.2.0`，供 V0.2 压测与回滚演练使用。V0.2 里程碑尚未完成（压测、演练报告与公开门槛 #12–#17 仍在进行），本版本不是公开发布。
