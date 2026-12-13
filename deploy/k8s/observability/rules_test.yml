@@ -1,0 +1,193 @@
+# promtool test rules deploy/k8s/observability/rules_test.yml
+# 序列按 15s 一个样本；"0+60x60" 表示每 15s 增加 60，即 4 次/秒，共 15 分钟。
+rule_files:
+  - reliable-trade.rules.yml
+evaluation_interval: 15s
+
+tests:
+  # v1 稳定版：4 req/s 全部 200、耗时 ≤25ms，下单 1 笔/秒全部成功。
+  # v2 金丝雀：1 req/s，其中 2% 为 500，耗时落在 (0.25s, 0.5s]；下单 0.2 笔/秒，成功率 90%。
+  - name: canary breaches all three thresholds
+    interval: 15s
+    input_series:
+      - series: 'rt_http_requests_total{version="v1",pod="server-a",code="200",component="server",method="POST",route="/api/v1/orders"}'
+        values: '0+60x60'
+      - series: 'rt_http_requests_total{version="v2",pod="server-c",code="200",component="server",method="POST",route="/api/v1/orders"}'
+        values: '0+14.7x60'
+      - series: 'rt_http_requests_total{version="v2",pod="server-c",code="500",component="server",method="POST",route="/api/v1/orders"}'
+        values: '0+0.3x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.005"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.01"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.025"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.05"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.1"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.25"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.5"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="1"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="2.5"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="5"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="10"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="+Inf"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v2",pod="server-c",method="POST",route="/api/v1/orders",le="0.005"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v2",pod="server-c",method="POST",route="/api/v1/orders",le="0.01"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v2",pod="server-c",method="POST",route="/api/v1/orders",le="0.025"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v2",pod="server-c",method="POST",route="/api/v1/orders",le="0.05"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v2",pod="server-c",method="POST",route="/api/v1/orders",le="0.1"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v2",pod="server-c",method="POST",route="/api/v1/orders",le="0.25"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v2",pod="server-c",method="POST",route="/api/v1/orders",le="0.5"}'
+        values: '0+15x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v2",pod="server-c",method="POST",route="/api/v1/orders",le="1"}'
+        values: '0+15x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v2",pod="server-c",method="POST",route="/api/v1/orders",le="2.5"}'
+        values: '0+15x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v2",pod="server-c",method="POST",route="/api/v1/orders",le="5"}'
+        values: '0+15x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v2",pod="server-c",method="POST",route="/api/v1/orders",le="10"}'
+        values: '0+15x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v2",pod="server-c",method="POST",route="/api/v1/orders",le="+Inf"}'
+        values: '0+15x60'
+      - series: 'rt_order_create_total{component="server",version="v1",pod="server-a",result="success",code=""}'
+        values: '0+15x60'
+      - series: 'rt_order_create_total{component="server",version="v2",pod="server-c",result="success",code=""}'
+        values: '0+2.7x60'
+      - series: 'rt_order_create_total{component="server",version="v2",pod="server-c",result="error",code="INTERNAL"}'
+        values: '0+0.3x60'
+      - series: 'rt_order_create_total{component="server",version="v2",pod="server-c",result="rejected",code="INSUFFICIENT_STOCK"}'
+        values: '0+3x60'
+    promql_expr_test:
+      - expr: round(version:rt_http_5xx_ratio:rate5m, 0.0001)
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{version="v1"}', value: 0}
+          - {labels: '{version="v2"}', value: 0.02}
+      - expr: round(version:rt_http_5xx_ratio_baseline:rate5m, 0.0001)
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{version="v1"}', value: 0.02}
+          - {labels: '{version="v2"}', value: 0}
+      - expr: version:rt_http_request_duration_seconds:p99_rate5m
+        eval_time: 10m
+        exp_samples:
+          - {labels: 'version:rt_http_request_duration_seconds:p99_rate5m{version="v1"}', value: 0.02485}
+          - {labels: 'version:rt_http_request_duration_seconds:p99_rate5m{version="v2"}', value: 0.4975}
+      - expr: version:rt_http_request_duration_seconds_baseline:p99_rate5m{version="v2"}
+        eval_time: 10m
+        exp_samples:
+          - {labels: 'version:rt_http_request_duration_seconds_baseline:p99_rate5m{version="v2"}', value: 0.02485}
+      # 4xx 业务拒绝不计入成功率
+      - expr: version:rt_order_create_success_ratio:rate5m
+        eval_time: 10m
+        exp_samples:
+          - {labels: 'version:rt_order_create_success_ratio:rate5m{version="v1"}', value: 1}
+          - {labels: 'version:rt_order_create_success_ratio:rate5m{version="v2"}', value: 0.9}
+      - expr: round(version:rt_order_create_samples:increase5m, 0.0001)
+        eval_time: 10m
+        exp_samples:
+          - {labels: '{version="v1"}', value: 300}
+          - {labels: '{version="v2"}', value: 60}
+      - expr: version:rt_analysis_sample_sufficient:5m
+        eval_time: 10m
+        exp_samples:
+          - {labels: 'version:rt_analysis_sample_sufficient:5m{version="v1"}', value: 1}
+          - {labels: 'version:rt_analysis_sample_sufficient:5m{version="v2"}', value: 1}
+    alert_rule_test:
+      # 指标在 5m 窗口内很快超阈值，但需持续 2m 才进入 firing
+      - alertname: RTVersionHigh5xxRatio
+        eval_time: 2m
+        exp_alerts: []
+      - alertname: RTVersionHigh5xxRatio
+        eval_time: 10m
+        exp_alerts:
+          - exp_labels: {severity: critical, threshold: plan-06, version: v2}
+            exp_annotations:
+              summary: "版本 v2 5xx 比例 2%，超过 1%"
+              description: "暂停扩量或回滚（计划 §06）。查询 version:rt_http_5xx_ratio:rate5m。"
+      - alertname: RTVersionP99Regression
+        eval_time: 10m
+        exp_alerts:
+          - exp_labels: {severity: critical, threshold: plan-06, version: v2}
+            exp_annotations:
+              summary: "版本 v2 P99 497.5ms，超过其他版本的 2 倍"
+              description: "低于 50ms 的 P99 不判定（直方图分桶粒度）。只有一个版本运行时没有基线，不会触发。"
+      - alertname: RTVersionOrderSuccessDrop
+        eval_time: 10m
+        exp_alerts:
+          - exp_labels: {severity: critical, threshold: plan-06, version: v2}
+            exp_annotations:
+              summary: "版本 v2 下单成功率 90%，比其他版本低 1 个百分点以上"
+              description: "成功率 = success / (success + error)，不含幂等重放与 4xx 业务拒绝。"
+
+  # 只有一个版本（普通滚动更新之外的稳态）：没有基线，P99 与成功率规则不触发；
+  # 低流量版本即使 5xx 比例很高，样本不足也不触发。
+  - name: no baseline and low sample
+    interval: 15s
+    input_series:
+      - series: 'rt_http_requests_total{version="v1",pod="server-a",code="200",component="server",method="POST",route="/api/v1/orders"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.005"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.01"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.025"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.05"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.1"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.25"}'
+        values: '0+0x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="0.5"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="1"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="2.5"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="5"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="10"}'
+        values: '0+60x60'
+      - series: 'rt_http_request_duration_seconds_bucket{component="server",version="v1",pod="server-a",method="POST",route="/api/v1/orders",le="+Inf"}'
+        values: '0+60x60'
+      - series: 'rt_order_create_total{component="server",version="v1",pod="server-a",result="success",code=""}'
+        values: '0+10x60'
+      - series: 'rt_order_create_total{component="server",version="v1",pod="server-a",result="error",code="INTERNAL"}'
+        values: '0+5x60'
+      - series: 'rt_http_requests_total{version="v3",pod="server-d",code="200",component="server",method="POST",route="/api/v1/orders"}'
+        values: '0+0.05x60'
+      - series: 'rt_http_requests_total{version="v3",pod="server-d",code="503",component="server",method="POST",route="/api/v1/orders"}'
+        values: '0+0.05x60'
+    promql_expr_test:
+      - expr: version:rt_http_5xx_ratio:rate5m{version="v3"}
+        eval_time: 10m
+        exp_samples:
+          - {labels: 'version:rt_http_5xx_ratio:rate5m{version="v3"}', value: 0.5}
+      - expr: version:rt_order_create_success_ratio_baseline:rate5m
+        eval_time: 10m
+        exp_samples: []
+      - expr: version:rt_analysis_sample_sufficient:5m
+        eval_time: 10m
+        exp_samples:
+          - {labels: 'version:rt_analysis_sample_sufficient:5m{version="v1"}', value: 1}
+          - {labels: 'version:rt_analysis_sample_sufficient:5m{version="v3"}', value: 0}
+    alert_rule_test:
+      - {alertname: RTVersionHigh5xxRatio, eval_time: 10m, exp_alerts: []}
+      - {alertname: RTVersionP99Regression, eval_time: 10m, exp_alerts: []}
+      - {alertname: RTVersionOrderSuccessDrop, eval_time: 10m, exp_alerts: []}

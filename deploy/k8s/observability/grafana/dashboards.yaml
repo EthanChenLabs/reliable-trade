@@ -1,0 +1,8 @@
+apiVersion: 1
+providers:
+  - name: reliable-trade
+    type: file
+    allowUiUpdates: false
+    disableDeletion: true
+    options:
+      path: /var/lib/grafana/dashboards

@@ -8,6 +8,7 @@
 
 - 网关按权重分流 stable / canary：入口改用 Gateway API（`Gateway trade-gateway` + `HTTPRoute server`），K3s 上由自带 Traefik 实现（`deploy/k8s/gateway/k3s-traefik-gateway-api.yaml` 一次性启用），选型见 ADR 0005。新增 `server-stable`、`server-canary` 两组 Service；`TRACK=canary deploy.sh` 部署与 stable 共用清单的 `server-canary`；`scripts/canary.sh start|weight|status|abort|promote` 手动调整权重、中止和晋升，stable 保持原副本数。`rollback.sh` 第一步先把灰度流量切回 stable。演练报告见 `docs/reports/2026-12-13-gateway-canary-weights.md`（#45）。
 - Prometheus 指标：server 在独立端口 `:9090/metrics`（`RT_METRICS_ADDR`）导出，worker 在 `-health-addr` 探针端口导出。包含 HTTP 请求数 / 延迟直方图 / 状态码（按路由模板），下单结果、支付与退款回调结果、超时关单数量与积压、退款执行结果，MySQL 连接池、锁冲突（503 BUSY）、RabbitMQ 连接状态；所有 `rt_*` 指标带 `version` 标签。清单见 `docs/architecture/metrics.md`（#42）。
+- 集群内 Prometheus（`deploy/k8s/observability`，`kubectl apply -k` 部署）：单副本、2 GiB PVC、只读发现本命名空间 Pod，抓取 server `:9090` 与 worker `:8081`。记录规则按 `version` 计算 5xx 比例、P99、下单成功率与样本量，并以“除该版本外的其他版本”为基线；告警按计划 §06 初始阈值（5xx > 1%、P99 > 基线 2 倍、成功率低于基线 1 个百分点，持续 2 分钟，样本不足不判定）。可选 Grafana 预置看板。规则带 promtool 单元测试，CI 检查。说明见 `docs/runbooks/prometheus.md`（#44）。
 
 ### 变更
 

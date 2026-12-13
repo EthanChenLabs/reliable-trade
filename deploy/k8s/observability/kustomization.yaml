@@ -1,0 +1,13 @@
+# 集群内 Prometheus（单副本，实验用）。部署：kubectl apply -k deploy/k8s/observability
+# 其他命名空间：修改下面的 namespace（RoleBinding 的 subject 会随之更新）。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: reliable-trade
+resources:
+  - prometheus.yaml
+# 内容变化时 ConfigMap 名称带新的哈希后缀，Deployment 随之重建 Pod 加载新规则。
+configMapGenerator:
+  - name: prometheus-config
+    files:
+      - prometheus.yml
+      - reliable-trade.rules.yml
