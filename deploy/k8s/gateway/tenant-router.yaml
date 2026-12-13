@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tenant-router
+spec:
+  replicas: 2
+  minReadySeconds: 3
+  selector:
+    matchLabels: {app: trade-tenant-router}
+  template:
+    metadata:
+      labels: {app: trade-tenant-router}
+    spec:
+      serviceAccountName: trade
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 35
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: tenant-router
+          image: ghcr.io/ethanchenlabs/reliable-trade:dev
+          imagePullPolicy: IfNotPresent
+          command: ["/app/tenant-router"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            - name: RT_AUTH_JWT_SECRET
+              valueFrom:
+                secretKeyRef: {name: trade-secrets, key: RT_AUTH_JWT_SECRET}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 2
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket: {port: http}
+          lifecycle:
+            preStop:
+              sleep: {seconds: 3}
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 250m, memory: 128Mi}

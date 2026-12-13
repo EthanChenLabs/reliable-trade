@@ -20,3 +20,4 @@
 | [0002](0002-modular-monolith-mysql-rabbitmq.md) | 第一阶段采用模块化单体 + MySQL + RabbitMQ | 已接受 | 2026-12-11 |
 | [0003](0003-refund-execution.md) | 模拟退款的领取与回调幂等 | 提议 | 2026-12-11 |
 | [0005](0005-gateway-api-traefik.md) | 网关采用 Gateway API（HTTPRoute），由 K3s 自带 Traefik 实现 | 提议 | 2026-12-13 |
+| [0006](0006-tenant-canary-routing.md) | 校验 JWT 后按租户选择灰度后端 | 已接受 | 2026-12-13 |

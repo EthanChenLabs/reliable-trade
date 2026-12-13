@@ -97,14 +97,28 @@ curl -fsS http://<节点 IP>/healthz          # version 字段显示命中的版
 scripts/canary.sh start ghcr.io/ethanchenlabs/reliable-trade:<新版本>   # 迁移 + 部署 server-canary，权重保持 0
 scripts/canary.sh weight 10        # stable 90 / canary 10，可多次调整
 scripts/canary.sh status
-scripts/canary.sh abort            # 出问题：权重归 0，等待 10 秒后把 canary 缩到 0
-scripts/canary.sh promote          # 没问题：upgrade.sh 把 stable 与 worker 升到 canary 镜像，然后权重归 0、canary 缩到 0
+scripts/canary.sh abort            # 全部流量切回 stable，等待 10 秒后把 canary 缩到 0
+scripts/canary.sh promote          # 升级 stable 与 worker，切回 stable 后把 canary 缩到 0
 ```
 
 - stable 始终保持 2 个副本，canary 默认 1 个（`CANARY_REPLICAS`），所以中止时 stable 能立即接回全部流量。canary 权重超过 50% 时单个 canary 副本承担的请求多于每个 stable 副本，按需增加 `CANARY_REPLICAS`。
-- 权重是运行时状态，重复运行 `deploy.sh` 不会改回 100/0。`canary.sh` 与 `upgrade.sh`/`rollback.sh` 共用发布锁；`abort` 拿不到锁时仍会把权重归 0（止损优先），但不缩容。
+- 分流策略是运行时状态，重复运行 `deploy.sh` 会保留当前设置。`canary.sh` 与 `upgrade.sh`/`rollback.sh` 共用发布锁；`abort` 拿不到锁时仍会把全部流量切回 stable，保留 canary 副本。
 - canary 只替换 server。worker 仍是 stable 版本，两个版本共用同一套 MySQL、Redis、RabbitMQ，新版本的迁移必须是 Expand 型（[Runbook](../../docs/runbooks/rollback.md)）。回调与消息的双版本兼容见 #47。
 - Service `server` 只选中 stable，供集群内访问（演示 Job、port-forward）。
+
+### 按租户固定分流
+
+启动 canary 后，任选一种固定分流策略。白名单使用租户的数值 ID（JWT 的 `tid`），哈希模式按租户桶比例选择 canary。
+
+```bash
+scripts/canary.sh tenant allowlist 1,2
+scripts/canary.sh tenant hash 20
+scripts/canary.sh status
+```
+
+租户路由代理先校验 JWT，再选择 stable 或 canary。无有效 JWT 的请求走 stable。代理随应用镜像交付，默认使用 canary 镜像。canary 使用旧版镜像时，用 `TENANT_ROUTER_IMAGE` 指定包含 `/app/tenant-router` 的镜像。轮换 JWT 密钥后，重新执行当前 `tenant` 命令更新代理。部署和信任边界见 [ADR 0006](../../docs/adr/0006-tenant-canary-routing.md)。
+
+验证时给两个租户分别登录，使用返回的令牌从网关访问 `/healthz`，比较 `version`。用同一个令牌重复请求，并分别添加或修改 `X-Tenant-ID` 请求头，版本应保持一致。省略令牌或使用无效令牌时应返回 stable 的版本。执行 `scripts/canary.sh abort` 后，用刚才命中 canary 的白名单令牌再访问，应返回 stable 的版本。`weight N` 随时可以切回按请求权重分流。
 
 ## 升级与回滚
 

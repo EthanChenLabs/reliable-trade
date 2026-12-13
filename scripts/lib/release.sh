@@ -211,20 +211,71 @@ rollout_image() {
   done
 }
 
-# 网关路由（ADR 0005）：HTTPRoute server 的最后一条规则是默认规则，backendRefs 顺序为 [server-stable, server-canary]。
-# #46 会在它前面追加按租户匹配的规则。
+# 网关路由（ADR 0005、0006）：同一条根路由在原生权重和租户路由间切换。
 route_name=server
 route_exists() { k get httproute "$route_name" -o name >/dev/null 2>&1; }
-route_canary_weight() { k get httproute "$route_name" -o jsonpath='{.spec.rules[-1:].backendRefs[1].weight}'; }
 
-# route_set_canary_weight N：canary 权重设为 N，stable 为 100-N。用 JSON Patch 的 test 防止改错后端。
+route_load() {
+  local snapshot count stable_name canary_name router_name router_weight extra
+  snapshot=$(k get httproute "$route_name" -o go-template='{{.metadata.resourceVersion}} {{.metadata.generation}} {{with .metadata.annotations}}yes {{or (index . "reliable-trade/canary-stop") "-"}}{{else}}no -{{end}} {{len .spec.rules}}{{range (index .spec.rules 0).backendRefs}} {{.name}} {{.weight}}{{end}}') || return
+  read -r route_revision route_generation route_annotations route_stop_token count stable_name route_stable canary_name route_canary router_name router_weight extra <<< "$snapshot"
+  [[ $count == 1 && $stable_name == server-stable && $canary_name == server-canary && -z $extra ]] &&
+    [[ -z $router_name || ( $router_name == tenant-router && $router_weight == 100 ) ]] ||
+    die "HTTPRoute $route_name 应有一条规则，后端顺序为 [server-stable, server-canary, 可选 tenant-router]"
+  route_tenant=$router_name
+}
+
+route_refresh() {
+  # 控制器可更新 status；只有路由规则变化或新的中止请求会使原操作失效。
+  local generation=$route_generation stop_token=$route_stop_token
+  route_load && [[ $route_generation == "$generation" && $route_stop_token == "$stop_token" ]]
+}
+
+route_patch_backends() {
+  local refs=$1 fence=${2:-} annotation_patch="" result
+  # 中止即使遇到已归零的路由也要变更版本，使并发的启用操作无法提交旧快照。
+  if [[ -n $fence ]]; then
+    if [[ $route_annotations == yes ]]; then
+      annotation_patch=",{\"op\":\"add\",\"path\":\"/metadata/annotations/reliable-trade~1canary-stop\",\"value\":\"$fence\"}"
+    else
+      annotation_patch=",{\"op\":\"add\",\"path\":\"/metadata/annotations\",\"value\":{\"reliable-trade/canary-stop\":\"$fence\"}}"
+    fi
+  fi
+  result=$(k patch httproute "$route_name" --type json -o jsonpath='{.metadata.resourceVersion}{" "}{.metadata.generation}' -p "[
+    {\"op\":\"test\",\"path\":\"/metadata/resourceVersion\",\"value\":\"$route_revision\"},
+    {\"op\":\"replace\",\"path\":\"/spec/rules/0/backendRefs\",\"value\":$refs}$annotation_patch]") || return
+  read -r route_revision route_generation <<< "$result"
+}
+
 route_set_canary_weight() {
-  local n=$1 i
-  i=$(k get httproute "$route_name" -o go-template='{{len .spec.rules}}' | awk '{print $1 - 1}')
-  k patch httproute "$route_name" --type json -p "[
-    {\"op\":\"test\",\"path\":\"/spec/rules/$i/backendRefs/0/name\",\"value\":\"server-stable\"},
-    {\"op\":\"test\",\"path\":\"/spec/rules/$i/backendRefs/1/name\",\"value\":\"server-canary\"},
-    {\"op\":\"replace\",\"path\":\"/spec/rules/$i/backendRefs/0/weight\",\"value\":$((100 - n))},
-    {\"op\":\"replace\",\"path\":\"/spec/rules/$i/backendRefs/1/weight\",\"value\":$n}]" >/dev/null
+  local n=$1
+  route_patch_backends "[{\"name\":\"server-stable\",\"port\":8080,\"weight\":$((100 - n))},{\"name\":\"server-canary\",\"port\":8080,\"weight\":$n}]" "${2:-}" || return
   log "权重 stable=$((100 - n)) canary=$n"
+}
+
+route_set_tenant() {
+  route_patch_backends '[{"name":"server-stable","port":8080,"weight":0},{"name":"server-canary","port":8080,"weight":0},{"name":"tenant-router","port":8080,"weight":100}]'
+}
+
+route_stop_canary() {
+  local attempt fence
+  fence="$(date -u +%s)-$$-$RANDOM"
+  for attempt in 1 2 3; do
+    if route_load && route_set_canary_weight 0 "$fence"; then
+      return 0
+    fi
+  done
+  die "未能将流量切回 stable，检查 HTTPRoute $route_name 后重试"
+}
+
+route_wait_accepted() {
+  local deadline=$((SECONDS + 45)) accepted
+  until ((SECONDS >= deadline)); do
+    accepted=$(k --request-timeout=5s get httproute "$route_name" -o go-template='{{$generation := .metadata.generation}}{{range .status.parents}}{{if eq .parentRef.name "trade-gateway"}}{{range .conditions}}{{if and (eq .type "Accepted") (eq .status "True") (eq .observedGeneration $generation)}}true{{end}}{{end}}{{end}}{{end}}') || accepted=""
+    if [[ $accepted == true ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  die "网关尚未确认最新 HTTPRoute $route_name，保留 canary 副本"
 }

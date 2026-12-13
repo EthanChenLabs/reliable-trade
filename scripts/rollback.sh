@@ -70,12 +70,12 @@ fi
 
 step "1/5 停止扩量"
 acquire_lock "$force"
-# 灰度进行中时先把流量全部切回 stable（只改路由权重，canary 副本保留，事后用 scripts/canary.sh abort 缩容）。
+# 灰度进行中时先把流量全部切回 stable，canary 副本保留，事后用 scripts/canary.sh abort 缩容。
 if route_exists; then
-  w=$(route_canary_weight)
-  if [[ -n $w && $w != 0 ]]; then
-    route_set_canary_weight 0
-    log "已把 canary 的 $w% 流量切回 stable。canary 副本保留，确认后执行 scripts/canary.sh abort"
+  route_load
+  if [[ $route_canary != 0 || -n $route_tenant ]]; then
+    route_stop_canary
+    log "已把全部流量切回 stable。canary 副本保留，确认后执行 scripts/canary.sh abort"
   fi
 fi
 # 有 HPA 时先确认它不会在回滚过程中扩容新版本。

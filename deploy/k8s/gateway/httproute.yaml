@@ -1,7 +1,6 @@
 # stable / canary 按权重分流（ADR 0005）。权重是运行时状态：deploy.sh 只在路由不存在时创建本对象，
-# 之后用 scripts/canary.sh weight N 调整，重复部署不会把权重改回初始值。
-# backendRefs 的顺序固定为 [stable, canary]，canary.sh 按下标修改权重；#46（租户固定）在其前面追加按 header 匹配的规则时，
-# 保持这条默认规则为最后一条。
+# scripts/canary.sh 在原生权重与租户路由间切换，重复部署保留运行时状态。
+# backendRefs 顺序固定为 [stable, canary]；租户路由启用时追加 tenant-router 并将全部流量转给它。
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
