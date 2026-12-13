@@ -9,32 +9,53 @@ on:
 permissions:
   contents: read
 
+# 同一个 PR 推了新提交时取消旧运行。push（main、标签）每次用独立分组，
+# 既不取消正在发布的运行，也不会让排队中的运行被新的 push 顶掉。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   docs:
-    if: github.event_name == 'pull_request'
+    # 标签发布始终走完整流程，不做范围判断。
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     outputs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 2
+          # push 需要比较 event.before，它可能不在浅克隆里。
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
-      - name: Check PR scope and Markdown diff
+      - name: Check change scope and Markdown diff
         id: scope
         shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          # Checkout uses the PR merge commit. Its first parent is the base.
-          docs_only=$(bash scripts/ci-docs-only.sh HEAD^1 HEAD)
+          if [[ $EVENT == pull_request ]]; then
+            # Checkout uses the PR merge commit. Its first parent is the base.
+            base=HEAD^1
+          else
+            base=$BEFORE
+          fi
+          # 新建分支（全 0）或强推后旧提交不可达时，无法判断范围，按代码改动处理。
+          if [[ -z $base || $base =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            docs_only=false
+          else
+            docs_only=$(bash scripts/ci-docs-only.sh "$base" HEAD)
+          fi
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "Markdown-only PR: $docs_only"
+          echo "Markdown-only change: $docs_only"
 
   build:
     name: Full tests and image build
     needs: docs
     if: >-
       ${{ !cancelled() &&
-          (github.event_name == 'push' ||
+          (github.ref_type == 'tag' ||
            (needs.docs.result == 'success' && needs.docs.outputs.docs_only == 'false')) }}
     runs-on: ubuntu-latest
     outputs:
@@ -137,20 +158,21 @@ jobs:
     steps:
       - name: Verify the expected checks passed
         env:
-          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
           DOCS_RESULT: ${{ needs.docs.result }}
           DOCS_ONLY: ${{ needs.docs.outputs.docs_only }}
           BUILD_RESULT: ${{ needs.build.result }}
         run: |
-          echo "event=$EVENT docs=$DOCS_RESULT docs_only=$DOCS_ONLY build=$BUILD_RESULT"
-          case "$EVENT:$DOCS_RESULT:$DOCS_ONLY:$BUILD_RESULT" in
-            pull_request:success:true:skipped|pull_request:success:false:success|push:skipped:*:success) ;;
+          echo "ref_type=$REF_TYPE docs=$DOCS_RESULT docs_only=$DOCS_ONLY build=$BUILD_RESULT"
+          case "$REF_TYPE:$DOCS_RESULT:$DOCS_ONLY:$BUILD_RESULT" in
+            branch:success:true:skipped|branch:success:false:success|tag:skipped:*:success) ;;
             *) exit 1 ;;
           esac
 
   publish:
     needs: [test, build]
-    if: github.event_name == 'push'
+    # 纯文档提交推到 main 时 build 被跳过，不推送镜像。
+    if: github.event_name == 'push' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       packages: write
