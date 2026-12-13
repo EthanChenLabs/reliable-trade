@@ -201,7 +201,11 @@ jobs:
   publish:
     needs: [test, build]
     # 纯文档提交推到 main 时 build 被跳过，不推送镜像。
-    if: github.event_name == 'push' && needs.build.result == 'success'
+    # 标签推送时 docs 被跳过；不加 !cancelled() 的话，跳过会沿 needs 链
+    # 传到 publish，导致标签镜像不发布（v0.2.1 首次推标签时即如此）。
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      needs.test.result == 'success' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       packages: write
