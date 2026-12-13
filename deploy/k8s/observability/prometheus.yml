@@ -16,7 +16,7 @@ scrape_configs:
         namespaces: {own_namespace: true}
     relabel_configs:
       - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name]
-        regex: trade-server;metrics
+        regex: trade-server(-canary)?;metrics
         action: keep
       # 未就绪但仍在运行的 Pod（启动中、摘流中）照常抓取，摘流期间的数据也要算进去
       - source_labels: [__meta_kubernetes_pod_phase]

@@ -41,7 +41,7 @@ kubectl -n reliable-trade port-forward service/grafana 13000:3000
 
 ## 抓取
 
-- `trade-server`：Pod 标签 `app=trade-server` 且容器端口名为 `metrics` 的端口。
+- `trade-server`：Pod 标签 `app=trade-server` 或 `app=trade-server-canary`（#45 网关方案的金丝雀 Deployment）且容器端口名为 `metrics` 的端口。
 - `trade-worker`：Pod 标签 `app=trade-worker` 且容器端口名为 `http`（探针端口兼做 `/metrics`）。
 - 只抓 `Running` 阶段的 Pod，不看 readiness：摘流中的 Pod 仍在处理请求，它的数据也计入。
 - 目标标签：`pod`、`app`；Pod 上若有 `track`（stable / canary）或 Argo Rollouts 的 `rollouts-pod-template-hash` 标签，会一并带上，便于排查。规则只按指标自带的 `version` 标签区分版本，不依赖这两个标签。
