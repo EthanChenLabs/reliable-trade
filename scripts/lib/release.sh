@@ -2,7 +2,8 @@
 # upgrade.sh / rollback.sh 的公共函数。只在被 source 时使用。
 #
 # 发布记录：每次升级、回滚成功后，在命名空间里保存一个带 trade-release=record 标签的 ConfigMap，
-# 内容是当时运行的镜像、trade-config 全量内容和数据库迁移版本。回滚靠它恢复「镜像 + 配置」。
+# 内容是当时运行的镜像、引用的配置名（trade-config-<hash>）及其全量内容、数据库迁移版本。回滚靠它把 Pod 模板
+# 切回「镜像 + 配置名」；配置已被回收时按记录内容重建，内容相同则名称相同（见 scripts/lib/config.sh）。
 # Secret 不进记录（不轮换密钥就不会变化，且不应复制到别处）。
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -12,6 +13,8 @@ components=(server worker)
 records_keep=${RELEASE_RECORDS_KEEP:-20}
 
 k() { kubectl --context "$context" --namespace "$namespace" "$@"; }
+# shellcheck source=scripts/lib/config.sh
+source "$repo_root/scripts/lib/config.sh"
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 step() { printf '\n[%s] ==> %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 die() { printf '错误：%s\n' "$*" >&2; exit 1; }
@@ -67,10 +70,9 @@ current_image() {
   fi
 }
 
-config_env() {
-  k get configmap trade-config \
-    -o go-template='{{range $k, $v := .data}}{{$k}}={{$v}}{{"\n"}}{{end}}'
-}
+# 运行中的配置名与内容，以 server 的 Pod 模板为准。
+current_config() { deployed_config server; }
+config_env() { config_env_of "$(current_config)"; }
 
 # 输出「版本 dirty」，如 "8 0"；还没有迁移表时输出 "0 0"。
 schema_state() {
@@ -125,6 +127,7 @@ save_record() {
     --from-literal=kind="$kind" \
     --from-literal=image="$image" \
     --from-literal=schema="$version" \
+    --from-literal=config="$(current_config)" \
     --from-literal=created="$(date -u +%FT%TZ)" \
     --from-literal=operator="${USER:-unknown}@$(hostname)" \
     --from-literal=git-rev="$rev" \
@@ -136,6 +139,7 @@ save_record() {
   record_names | head -n "-$records_keep" | while read -r old; do
     k delete configmap "$old" --ignore-not-found >/dev/null
   done
+  gc_configs >&2
   echo "$name"
 }
 
@@ -155,10 +159,10 @@ matches_record() {
 
 print_records() {
   local n
-  printf '%-30s %-9s %-7s %-21s %s\n' RECORD KIND SCHEMA CREATED IMAGE
+  printf '%-30s %-9s %-7s %-21s %-24s %s\n' RECORD KIND SCHEMA CREATED CONFIG IMAGE
   record_names | while read -r n; do
-    printf '%-30s %-9s %-7s %-21s %s\n' "$n" "$(record_field "$n" kind)" "$(record_field "$n" schema)" \
-      "$(record_field "$n" created)" "$(record_field "$n" image)"
+    printf '%-30s %-9s %-7s %-21s %-24s %s\n' "$n" "$(record_field "$n" kind)" "$(record_field "$n" schema)" \
+      "$(record_field "$n" created)" "$(record_field "$n" config)" "$(record_field "$n" image)"
   done
 }
 
@@ -195,13 +199,12 @@ run_reconcile() {
   return 0
 }
 
-# 只把镜像与配置版本注解打到 Pod 模板上，然后逐个等待滚动完成（与 deploy.sh 相同的触发方式）。
+# rollout_image IMAGE CONFIG CAUSE：把 Pod 模板切到指定镜像与配置名，然后逐个等待滚动完成。
 rollout_image() {
-  local image=$1 cause=$2 c config secret patch
-  config=$(k get configmap trade-config -o jsonpath='{.metadata.resourceVersion}')
+  local image=$1 config=$2 cause=$3 c secret patch
   secret=$(k get secret trade-secrets -o jsonpath='{.metadata.resourceVersion}')
   for c in "${components[@]}"; do
-    patch="{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"trade-config-version\":\"$config-$secret\"}},\"spec\":{\"containers\":[{\"name\":\"$c\",\"image\":\"$image\"}]}}}}"
+    patch="{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"trade-secret-version\":\"$secret\"}},\"spec\":{\"containers\":[{\"name\":\"$c\",\"image\":\"$image\",\"envFrom\":[{\"configMapRef\":{\"name\":\"$config\"}}]}]}}}}"
     k patch deployment "$c" --type strategic -p "$patch" >/dev/null
     k annotate deployment "$c" --overwrite kubernetes.io/change-cause="$cause" >/dev/null
     k rollout status "deployment/$c" --timeout="${ROLLOUT_TIMEOUT:-300s}"

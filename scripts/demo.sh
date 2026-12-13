@@ -24,7 +24,11 @@ case ${1:-} in
       exit 1
     fi
     echo "context=$context namespace=$ns image=$image"
+    # 配置随版本命名（trade-config-<hash>），沿用 server 当前引用的那一份。
+    config=$(k get deployment server -o jsonpath='{.spec.template.spec.containers[?(@.name=="server")].envFrom[0].configMapRef.name}')
     job=$(k set image --local -f configs/demo.k8s.yaml "demo=$image" -o yaml |
+      k patch --local -f - -o yaml \
+        -p "{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"demo\",\"envFrom\":[{\"configMapRef\":{\"name\":\"${config:-trade-config}\"}}]}]}}}}" |
       k create -f - -o name)
     echo "演示任务 $job"
     deadline=$((SECONDS + 165))

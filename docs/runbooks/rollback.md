@@ -6,7 +6,7 @@
 
 按计划 §05 的顺序处理：**先止损，再回退镜像与配置，最后用对账核实数据**。
 
-- 回滚只回退**镜像和 `trade-config`**。数据库迁移**不回退**，也不整库恢复备份：已提交的订单、支付是真实发生的交易，靠对账发现问题、用补偿修正。
+- 回滚只回退**镜像和配置**。数据库迁移**不回退**，也不整库恢复备份：已提交的订单、支付是真实发生的交易，靠对账发现问题、用补偿修正。
 - 能做到这一点，前提是每个迁移都是 Expand 型（见「迁移兼容规则」），让上一个版本的代码可以在新结构上继续读写。
 - 同一命名空间同一时间只进行一次发布。两个脚本共用一把发布锁（ConfigMap `trade-release-lock`）。`deploy.sh` 不检查这把锁，首次安装之后不要再直接运行它。
 
@@ -20,9 +20,20 @@
 | `scripts/rollback.sh --to <记录>` | 回到指定记录，可跨多个版本 |
 | `scripts/rollback.sh --image <镜像>` | 没有可用记录时，只换镜像、保留当前配置 |
 
-**发布记录**是命名空间里带 `trade-release=record` 标签的 ConfigMap，保存当时的镜像、`trade-config` 全量内容和迁移版本，默认保留最近 20 条（`RELEASE_RECORDS_KEEP`）。Secret 不在记录里：轮换密钥要单独处理，不能靠回滚撤销。
+**版本化配置**：`deploy/k8s/config.yaml` 是配置的唯一来源，但集群里不再有被反复改写的共享 `trade-config`。每份内容保存为一个不可变 ConfigMap `trade-config-<hash>`（标签 `trade-config=versioned`，hash 取排序后 `KEY=VALUE` 行的 SHA-256 前 10 位），server、worker 和迁移 Job 的 Pod 模板引用具体名称。所以：
 
-公共环境变量：`KUBE_CONTEXT`、`NAMESPACE`（同 `deploy.sh`），`ROLLOUT_TIMEOUT`（每个 Deployment 等待滚动完成的时间，默认 `300s`），`SKIP_RECONCILE=1`，`RECONCILE_IMAGE`。
+- 改配置就是改 Pod 模板，会正常滚动更新；创建新配置本身不影响任何运行中的 Pod。
+- 旧 ReplicaSet 始终引用旧配置。发布失败时，旧副本即使重启、被驱逐，加载的仍是旧配置。
+- 回滚只把模板切回旧名称，不改写任何 ConfigMap；`kubectl rollout undo` 也会同时回到旧配置。
+- 迁移 Job 用新配置启动，配置无法通过校验时（例如 `RT_APP_SHUTDOWN_TIMEOUT: "0s"`）在迁移这一步失败，应用不受影响。
+
+配置值必须是单行文本（它们都以环境变量注入）。
+
+**清理**：每次发布成功后回收不再需要的配置。被 Deployment、保留的旧 ReplicaSet（`revisionHistoryLimit: 3`）、未结束的 Job 或任一发布记录引用的配置保留，其余只保留最新的 5 份（`CONFIGS_KEEP`）。#41 之前的共享 `trade-config` 在没有 ReplicaSet 引用后自动删除。即使配置已被回收，回滚也会按记录里的内容重建同名配置。
+
+**发布记录**是命名空间里带 `trade-release=record` 标签的 ConfigMap，保存当时的镜像、配置名及其全量内容和迁移版本，默认保留最近 20 条（`RELEASE_RECORDS_KEEP`）。Secret 不在记录里：轮换密钥要单独处理，不能靠回滚撤销。
+
+公共环境变量：`KUBE_CONTEXT`、`NAMESPACE`（同 `deploy.sh`），`ROLLOUT_TIMEOUT`（每个 Deployment 等待滚动完成的时间，默认 `300s`），`CONFIGS_KEEP`，`SKIP_RECONCILE=1`，`RECONCILE_IMAGE`。
 
 退出码：`0` 成功；`1` 前置检查或发布失败；`2` 发布或回滚已完成，但对账发现 ERROR 或没能运行，需要人工判断。
 
@@ -74,7 +85,7 @@ scripts/upgrade.sh ghcr.io/ethanchenlabs/reliable-trade@sha256:…   # 或指定
 - 5xx 持续超过 1%，或 P99 超过基线 2 倍，或下单成功率下降超过 1 个百分点。
 - 发布后对账出现 ERROR，且确认与新版本有关。
 - 发现金额错误、重复扣款：**立即**回滚，不等观察期结束。
-- `upgrade.sh` 报告「部分发布」（新 Pod 起不来、镜像拉不到）。旧副本仍在服务，但配置已被替换，旧 Pod 一旦重启就会加载新配置，应尽快回滚。
+- `upgrade.sh` 报告「部分发布」（新 Pod 起不来、镜像拉不到）。旧副本仍在服务，且仍引用旧配置，重启后也不受影响；可以先查明原因（新 Pod 日志、事件）再回滚，但不要让部分发布状态长期存在。
 
 ## 回滚
 
@@ -89,8 +100,8 @@ scripts/rollback.sh --yes      # 不询问
 
 1. **停止扩量**：取得发布锁，阻止新的升级；如果 Deployment 被暂停则恢复（暂停状态下无法回滚）；有 HPA 时给出提示。本环境还没有灰度控制器，计划 V0.3 引入灰度后，这一步改为先暂停灰度并把流量切回稳定版本。
 2. **检查数据库**：迁移版本为 dirty 时停止，按「迁移失败」处理。比目标版本多出的迁移保留不动，并列出版本号。
-3. **恢复配置**：把 `trade-config` 恢复为记录中的内容，新版本增加的配置项会被删除。
-4. **回退镜像**：server、worker 依次滚动到目标镜像，等待就绪。仍是 `maxUnavailable: 0`，旧版本副本在新 Pod 就绪前一直服务。
+3. **准备配置**：找到记录对应的 `trade-config-<hash>`；如果已被回收，按记录内容重建（内容相同则名称相同）。不改写任何现有 ConfigMap。
+4. **回退镜像与配置**：server、worker 的 Pod 模板依次切到目标镜像和配置名，等待就绪。仍是 `maxUnavailable: 0`，旧版本副本在新 Pod 就绪前一直服务。
 5. **对账**：默认用回滚前的镜像运行对账，因为数据库仍是新结构，新版本的对账程序与之匹配；该镜像不可用（比如本次发布镜像根本拉不到）时自动改用目标镜像。
 
 ### 回滚后的验证点
@@ -113,7 +124,8 @@ scripts/rollback.sh --yes      # 不询问
 | 现象 | 应用状态 | 处理 |
 |---|---|---|
 | 迁移 Job 失败或超时 | 未改动，仍是旧版本 | 见「迁移失败」。不需要回滚应用 |
-| 新 Pod CrashLoopBackOff / ErrImagePull，`upgrade.sh` 报告部分发布 | 旧副本服务中，`trade-config` 已是新值 | `scripts/rollback.sh` |
+| 迁移 Job 报配置校验错误 | 未改动，仍是旧版本 + 旧配置 | 修正 `config.yaml` 后重新升级 |
+| 新 Pod CrashLoopBackOff / ErrImagePull，`upgrade.sh` 报告部分发布 | 旧副本服务中，仍引用旧配置 | 查明原因后 `scripts/rollback.sh` |
 | 升级成功，观察期发现问题 | 新版本 | `scripts/rollback.sh` |
 | 有人手动改了镜像或配置 | 与最新记录不一致 | `scripts/rollback.sh` 回到最新记录 |
 | 脚本报告「另一个发布正在进行」 | — | 确认持锁的进程已经结束（锁里写了主机与 pid），再 `scripts/rollback.sh --force` |
@@ -135,16 +147,16 @@ scripts/rollback.sh --yes      # 不询问
 ```bash
 ns=reliable-trade
 kubectl -n $ns get cm -l trade-release=record                     # 找到目标记录
-kubectl -n $ns get cm <记录> -o go-template='{{index .data "config.env"}}' > /tmp/config.env
-kubectl -n $ns create configmap trade-config --from-env-file=/tmp/config.env --dry-run=client -o yaml | kubectl -n $ns apply -f -
 image=$(kubectl -n $ns get cm <记录> -o go-template='{{.data.image}}')
-kubectl -n $ns set image deployment/server server=$image
-kubectl -n $ns rollout status deployment/server
-kubectl -n $ns set image deployment/worker worker=$image
-kubectl -n $ns rollout status deployment/worker
+config=$(kubectl -n $ns get cm <记录> -o go-template='{{.data.config}}')
+kubectl -n $ns get cm "$config"                                   # 确认配置还在；不在时用脚本回滚（会按记录重建）
+for c in server worker; do
+  kubectl -n $ns patch deployment $c -p "{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"$c\",\"image\":\"$image\",\"envFrom\":[{\"configMapRef\":{\"name\":\"$config\"}}]}]}}}}"
+  kubectl -n $ns rollout status deployment/$c
+done
 ```
 
-只想撤销上一次 Pod 模板变化时，也可以用 `kubectl rollout undo deployment/server deployment/worker`，但它不恢复 ConfigMap 的内容：如果上一次发布改了配置，新配置会留在 ConfigMap 里，Pod 下次重建时生效。
+只想撤销上一次 Pod 模板变化时，也可以用 `kubectl rollout undo deployment/server deployment/worker`。旧 ReplicaSet 引用的是旧配置名，所以配置会一起回退。
 
 ## 迁移兼容规则
 

@@ -51,7 +51,9 @@ IMAGE="reliable-trade:$version" bash deploy/k8s/deploy.sh
 1. 首次启动根据 `secret.example.yaml` 为每个字段独立生成 32 字节随机值。重复部署保留现有 Secret。自备 Secret 时，使用相同字段名以及适合 DSN 和 URL 的十六进制值。保留数据库卷时不要删除或单独替换密码。
 2. 创建 MySQL、Redis、RabbitMQ 的 StatefulSet 和内部 Service。三个 PVC 分别申请 2 GiB、1 GiB 和 1 GiB。等待全部就绪。
 3. 为本次发布创建独立的 `trade-migrate-*` Job，运行 `/app/migrate up`。失败或超时立即退出，保留现有应用版本。Job 保留一天，失败时检查日志和数据库状态后再重试。
-4. 应用 ConfigMap 和 ClusterIP Service，依次滚动更新两个 server 副本、一个 worker 副本。二者均使用 `maxUnavailable: 0`、`maxSurge: 1`。修改配置会触发 Pod 更新。不要并行执行两次发布。
+4. 应用 ClusterIP Service，依次滚动更新两个 server 副本、一个 worker 副本。二者均使用 `maxUnavailable: 0`、`maxSurge: 1`。不要并行执行两次发布。
+
+配置按内容命名：脚本把 `config.yaml` 的内容存为不可变 ConfigMap `trade-config-<hash>`（在第 3 步迁移之前创建，迁移 Job 也加载它），再把 Pod 模板中的占位名 `trade-config` 替换为该名称。修改配置会产生新名称并触发滚动更新；旧 ReplicaSet 一直引用旧配置，发布失败时旧 Pod 重启也不会读到新配置。不再引用的配置在发布成功后按 [Runbook](../../docs/runbooks/rollback.md) 的规则回收。不要直接 `kubectl edit` 这些 ConfigMap（它们是不可变的），改 `config.yaml` 后重新发布。
 
 ```bash
 kubectl -n reliable-trade get deploy,sts,pod,job,pvc
@@ -74,6 +76,6 @@ worker 收到 SIGTERM 后 `/readyz` 返回 503，`/healthz` 保持 200 直到当
 
 ## 升级与回滚
 
-首次安装之后，用 `scripts/upgrade.sh [IMAGE]` 升级、`scripts/rollback.sh` 回滚。两个脚本在 `deploy.sh` 外加了发布锁、发布记录（镜像 + `trade-config` + 迁移版本）和发布后对账 Job（`reconcile.yaml`）。回滚只回退镜像与配置，数据库迁移不回退。步骤、验证点和迁移兼容规则见 [Runbook：升级与回滚](../../docs/runbooks/rollback.md)。
+首次安装之后，用 `scripts/upgrade.sh [IMAGE]` 升级、`scripts/rollback.sh` 回滚。两个脚本在 `deploy.sh` 外加了发布锁、发布记录（镜像 + 配置名与内容 + 迁移版本）和发布后对账 Job（`reconcile.yaml`）。回滚只回退镜像与配置，数据库迁移不回退。步骤、验证点和迁移兼容规则见 [Runbook：升级与回滚](../../docs/runbooks/rollback.md)。
 
 保留数据、暂停应用时执行 `kubectl -n reliable-trade scale deployment/server deployment/worker --replicas=0`。再次运行部署脚本恢复。删除命名空间会一并删除 Secret 和 PVC，可能导致实验数据永久丢失。

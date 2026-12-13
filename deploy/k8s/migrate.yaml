@@ -28,6 +28,9 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
+          # 占位名称：deploy.sh 渲染时替换为本次发布的 trade-config-<hash>
+          envFrom:
+            - configMapRef: {name: trade-config}
           env:
             - name: MYSQL_PASSWORD
               valueFrom:
