@@ -1,0 +1,45 @@
+[
+  {"op": "replace", "path": "/apiVersion", "value": "argoproj.io/v1alpha1"},
+  {"op": "replace", "path": "/kind", "value": "Rollout"},
+  {"op": "add", "path": "/spec/rollbackWindow", "value": {"revisions": 3}},
+  {"op": "add", "path": "/spec/progressDeadlineSeconds", "value": 1200},
+  {"op": "add", "path": "/spec/progressDeadlineAbort", "value": true},
+  {"op": "replace", "path": "/spec/strategy", "value": {
+    "canary": {
+      "stableService": "server",
+      "canaryService": "server-canary",
+      "stableMetadata": {"labels": {"track": "stable"}},
+      "canaryMetadata": {"labels": {"track": "canary"}},
+      "maxUnavailable": 0,
+      "maxSurge": "100%",
+      "scaleDownDelaySeconds": 90,
+      "abortScaleDownDelaySeconds": 30,
+      "trafficRouting": {"plugins": {"argoproj-labs/gatewayAPI": {"httpRoute": "server"}}},
+      "steps": [
+        {"setCanaryScale": {"replicas": 1}},
+        {"pause": {}},
+        {"setCanaryScale": {"matchTrafficWeight": true}},
+        {"setWeight": 5},
+        {"analysis": {"templates": [{"templateName": "trade-canary"}], "args": [
+          {"name": "canary-hash", "valueFrom": {"podTemplateHashValue": "Latest"}},
+          {"name": "stable-hash", "valueFrom": {"podTemplateHashValue": "Stable"}}
+        ]}},
+        {"setWeight": 20},
+        {"analysis": {"templates": [{"templateName": "trade-canary"}], "args": [
+          {"name": "canary-hash", "valueFrom": {"podTemplateHashValue": "Latest"}},
+          {"name": "stable-hash", "valueFrom": {"podTemplateHashValue": "Stable"}}
+        ]}},
+        {"setWeight": 50},
+        {"analysis": {"templates": [{"templateName": "trade-canary"}], "args": [
+          {"name": "canary-hash", "valueFrom": {"podTemplateHashValue": "Latest"}},
+          {"name": "stable-hash", "valueFrom": {"podTemplateHashValue": "Stable"}}
+        ]}},
+        {"setWeight": 100},
+        {"analysis": {"templates": [{"templateName": "trade-canary"}], "args": [
+          {"name": "canary-hash", "valueFrom": {"podTemplateHashValue": "Latest"}},
+          {"name": "stable-hash", "valueFrom": {"podTemplateHashValue": "Stable"}}
+        ]}}
+      ]
+    }
+  }}
+]

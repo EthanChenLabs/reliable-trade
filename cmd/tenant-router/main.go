@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"net/url"
@@ -31,7 +32,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	stable := &url.URL{Scheme: "http", Host: "server-stable:8080"}
+	stable := &url.URL{Scheme: "http", Host: cmp.Or(os.Getenv("RT_TENANT_STABLE_ADDR"), "server-stable:8080")}
 	canary := &url.URL{Scheme: "http", Host: "server-canary:8080"}
 	httpConfig := config.Default().HTTP
 	httpConfig.Addr = ":8080"

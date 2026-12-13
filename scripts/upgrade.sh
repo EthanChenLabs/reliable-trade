@@ -2,6 +2,8 @@
 # 升级到指定镜像：前置检查 → 记录当前版本 → deploy.sh（迁移 Job + 滚动更新）→ 对账 → 保存发布记录。
 #
 #   scripts/upgrade.sh [IMAGE]
+#   scripts/upgrade.sh --enable-rollouts   将现有 stable 迁至 Argo Rollouts
+#   scripts/upgrade.sh --finish            Rollout 健康后更新 worker、保存记录并对账
 #
 # 在目标版本的代码目录里运行（git switch --detach v0.2.1），因为清单与 config.yaml 取自当前目录。
 # IMAGE 默认与 deploy.sh 相同：当前提交有 v* 标签时用标签，否则用完整提交 SHA。
@@ -12,6 +14,30 @@
 set -euo pipefail
 # shellcheck source=scripts/lib/release.sh
 source "$(dirname "$0")/lib/release.sh"
+
+case ${1:-} in
+  --enable-rollouts) rollout_enable; exit 0 ;;
+  --finish)
+    rollout_exists || die "没有待完成的 server Rollout"
+    acquire_lock
+    rollout_wait
+    image=$(image_of server)
+    update_deployment worker "$image" "$(current_config)" "promote $image"
+    last=$(latest_record)
+    if [[ -z $last ]] || ! matches_record "$last"; then
+      rec=$(save_record upgrade "${NOTE:-argo rollout}")
+      log "已保存发布记录 $rec"
+    fi
+    rc=0
+    run_reconcile "${RECONCILE_IMAGE:-$image}" || rc=$?
+    if ((rc != 0)); then
+      echo "发布已完成，对账发现 ERROR 或未能运行，见回滚 Runbook" >&2
+      exit 2
+    fi
+    log "升级完成：$image"
+    exit 0
+    ;;
+esac
 
 if [[ ${1:-} == -h || ${1:-} == --help ]]; then
   sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
@@ -50,6 +76,12 @@ else
 fi
 
 step "3/5 迁移与滚动更新（deploy/k8s/deploy.sh）"
+if rollout_exists; then
+  rollout_analysis_manifest
+  IMAGE=$image TRACK=rollout KUBE_CONTEXT=$context NAMESPACE=$namespace bash "$repo_root/deploy/k8s/deploy.sh"
+  log "server Rollout 已提交。用 scripts/canary.sh status 查看，内部验证后用 scripts/canary.sh promote 开始自动灰度"
+  exit 0
+fi
 if ! IMAGE=$image KUBE_CONTEXT=$context NAMESPACE=$namespace bash "$repo_root/deploy/k8s/deploy.sh"; then
   if [[ $(image_of server) == "$from" && $(image_of worker) == "$from" &&
         $(deployed_config server) == "$from_config" && $(deployed_config worker) == "$from_config" ]]; then

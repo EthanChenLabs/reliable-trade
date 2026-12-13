@@ -39,11 +39,13 @@ ensure_config() {
   echo "$name"
 }
 
-# 某个 Deployment Pod 模板引用的配置名。
+# 某个应用 Pod 模板引用的配置名。
 deployed_config() {
-  k get deployment "$1" -o go-template='{{range .spec.template.spec.containers}}{{range .envFrom}}{{with .configMapRef}}{{.name}}{{"\n"}}{{end}}{{end}}{{end}}' |
+  k get "${2:-deployment}/$1" -o go-template='{{range .spec.template.spec.containers}}{{range .envFrom}}{{with .configMapRef}}{{.name}}{{"\n"}}{{end}}{{end}}{{end}}' |
     head -n 1
 }
+
+rollout_exists() { k get rollout/server -o name >/dev/null 2>&1; }
 
 # Pod 模板补丁：把容器 CONTAINER 的 envFrom 指向配置 NAME。可在 EXTRA 里追加 template 级别的其他字段。
 config_patch() {
@@ -60,6 +62,9 @@ gc_configs() {
   refs=$(
     {
       k get deployments,replicasets -o go-template="{{range .items}}$refs_tpl{{end}}"
+      if rollout_exists; then
+        k get rollout/server -o go-template="$refs_tpl"
+      fi
       k get jobs -o go-template="{{range .items}}{{if .status.active}}$refs_tpl{{end}}{{end}}"
       k get configmap -l trade-release=record -o go-template='{{range .items}}{{with .data.config}}{{.}}{{"\n"}}{{end}}{{end}}'
     } | sort -u

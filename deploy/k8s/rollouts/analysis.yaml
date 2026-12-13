@@ -1,0 +1,48 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: trade-canary
+spec:
+  args:
+    - name: canary-hash
+    - name: stable-hash
+    - name: prometheus-address
+      value: http://prometheus.reliable-trade.svc:9090
+  metrics:
+    - name: trade-canary-health
+      # 每个权重阶段独立等待完整的 5 分钟窗口和记录规则刷新。
+      initialDelay: 330s
+      interval: 30s
+      count: 25
+      failureLimit: 4
+      consecutiveSuccessLimit: 5
+      inconclusiveLimit: 20
+      consecutiveErrorLimit: 3
+      successCondition: len(result) == 1 && result[0] == 1
+      failureCondition: len(result) == 1 && result[0] == 2
+      provider:
+        prometheus:
+          address: "{{args.prometheus-address}}"
+          query: |
+            (vector(2) and on() (
+              rollout:trade_http_5xx_ratio:5m{rollouts_pod_template_hash="{{args.canary-hash}}"} > 0.01
+              or
+              (
+                rollout:trade_http_p99:5m{rollouts_pod_template_hash="{{args.canary-hash}}"} > 0.05
+                and on() (
+                  rollout:trade_http_p99:5m{rollouts_pod_template_hash="{{args.canary-hash}}"}
+                  > 2 * scalar(last_over_time(rollout:trade_http_p99:5m{rollouts_pod_template_hash="{{args.stable-hash}}"}[30m]))
+                )
+              )
+              or
+              rollout:trade_order_success_ratio:5m{rollouts_pod_template_hash="{{args.canary-hash}}"}
+                < scalar(last_over_time(rollout:trade_order_success_ratio:5m{rollouts_pod_template_hash="{{args.stable-hash}}"}[30m])) - 0.01
+            ))
+            or on() (vector(1)
+              and on() (rollout:trade_http_5xx_ratio:5m{rollouts_pod_template_hash="{{args.canary-hash}}"} >= 0)
+              and on() (rollout:trade_http_p99:5m{rollouts_pod_template_hash="{{args.canary-hash}}"} >= 0)
+              and on() (rollout:trade_order_success_ratio:5m{rollouts_pod_template_hash="{{args.canary-hash}}"} >= 0)
+              and on() (last_over_time(rollout:trade_http_p99:5m{rollouts_pod_template_hash="{{args.stable-hash}}"}[30m]) >= 0)
+              and on() (last_over_time(rollout:trade_order_success_ratio:5m{rollouts_pod_template_hash="{{args.stable-hash}}"}[30m]) >= 0)
+            )
+            or on() vector(0)
