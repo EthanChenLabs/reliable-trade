@@ -62,11 +62,13 @@ func TestAbandonedTransactionReleasesLocks(t *testing.T) {
 	}
 }
 
-// blackholeProxy 转发 TCP；blackhole() 后停止转发但保持连接打开，模拟网络静默中断。
+// blackholeProxy 转发 TCP；blackhole() 后停止转发但保持连接打开，模拟网络静默中断；
+// cut() 关闭现有连接并拒绝新连接，模拟数据库宕机或网络断开，restore() 恢复转发。
 type blackholeProxy struct {
 	ln    net.Listener
 	mu    sync.Mutex
 	dead  bool
+	down  bool
 	conns []net.Conn
 }
 
@@ -87,6 +89,13 @@ func newBlackholeProxy(t *testing.T, target string) *blackholeProxy {
 			c, err := ln.Accept()
 			if err != nil {
 				return
+			}
+			p.mu.Lock()
+			down := p.down
+			p.mu.Unlock()
+			if down {
+				_ = c.Close()
+				continue
 			}
 			s, err := net.Dial("tcp", target)
 			if err != nil {
@@ -109,6 +118,22 @@ func (p *blackholeProxy) blackhole() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.dead = true
+}
+
+func (p *blackholeProxy) cut() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.down = true
+	for _, c := range p.conns {
+		_ = c.Close()
+	}
+	p.conns = nil
+}
+
+func (p *blackholeProxy) restore() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.down, p.dead = false, false
 }
 
 func (p *blackholeProxy) pipe(dst io.Writer, src io.Reader) {

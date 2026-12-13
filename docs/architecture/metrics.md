@@ -32,7 +32,7 @@ server 收到 SIGTERM 后，指标端口在业务服务完全退出后才关闭�
 
 | 指标 | 类型 | 标签 | 说明 |
 | --- | --- | --- | --- |
-| `rt_order_create_total` | counter | `result` `code` | 下单结果。`result`：`success` 新建成功、`replayed` 幂等重放、`rejected` 4xx 业务拒绝（如 `INSUFFICIENT_STOCK`、`INVALID_ARGUMENT`）、`error` 5xx（`BUSY`、`INTERNAL`）。`code` 为响应错误码，成功时为空 |
+| `rt_order_create_total` | counter | `result` `code` | 下单结果。`result`：`success` 新建成功、`replayed` 幂等重放、`rejected` 4xx 业务拒绝（如 `INSUFFICIENT_STOCK`、`INVALID_ARGUMENT`）、`error` 5xx（`BUSY`、`DB_UNAVAILABLE`、`INTERNAL`）。`code` 为响应错误码，成功时为空 |
 | `rt_payment_callbacks_total` | counter | `kind` `result` | 渠道回调处理结果。`kind`：`payment` / `refund`；`result`：`APPLIED` `DUPLICATE` `REJECTED`（业务结果），`invalid`（验签或报文错误），`error`（内部错误或 503，渠道会重投）。worker 进程内模拟退款回调也会计入 `kind="refund"` |
 | `rt_order_expiry_closed_total` | counter | | worker 超时关闭的订单数 |
 | `rt_order_expiry_failures_total` | counter | | 超时关单扫描或单笔关单失败次数 |
@@ -44,6 +44,7 @@ server 收到 SIGTERM 后，指标端口在业务服务完全退出后才关闭�
 | 指标 | 类型 | 标签 | 说明 |
 | --- | --- | --- | --- |
 | `rt_db_lock_conflicts_total` | counter | `route` | 锁等待超时（1205）或死锁（1213）导致返回 503 `BUSY` 的次数 |
+| `rt_db_unavailable_total` | counter | `route` | 数据库连接类错误（拒绝连接、连接中断、连接数已满、超时等）导致返回 503 `DB_UNAVAILABLE` 的次数 |
 | `go_sql_*` | 多种 | `db_name="mysql"` | 连接池：`go_sql_open_connections`、`go_sql_in_use_connections`、`go_sql_idle_connections`、`go_sql_max_open_connections`、`go_sql_wait_count_total`、`go_sql_wait_duration_seconds_total` 等 |
 | `rt_rabbitmq_connected` | gauge | | RabbitMQ 连接可用为 1，断线重连中为 0 |
 | `rt_rabbitmq_reconnects_total` | counter | | 断线后重连成功次数 |
@@ -55,6 +56,8 @@ server 收到 SIGTERM 后，指标端口在业务服务完全退出后才关闭�
 ## 灰度分析查询示例
 
 以下查询供 #44 的告警与分析规则参考，`$v` 为待评估版本。
+
+数据库整体不可用时，稳定版与金丝雀版的 `rt_db_unavailable_total` 会同时上升；分析版本差异时应把它与只出现在某个版本的 5xx 区分开。
 
 ```promql
 # 5xx 比例
@@ -69,7 +72,8 @@ histogram_quantile(0.99,
 sum(rate(rt_order_create_total{version="$v",result="success"}[5m]))
   / sum(rate(rt_order_create_total{version="$v",result=~"success|error"}[5m]))
 
-# 锁冲突速率、连接池等待
+# 锁冲突速率、数据库不可用速率、连接池等待
 sum(rate(rt_db_lock_conflicts_total{version="$v"}[5m]))
+sum(rate(rt_db_unavailable_total{version="$v"}[5m]))
 sum(rate(go_sql_wait_count_total{db_name="mysql"}[5m]))
 ```

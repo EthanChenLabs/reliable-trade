@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,6 +21,8 @@ func TestWriteErrorStatus(t *testing.T) {
 	}{
 		{fmt.Errorf("reserve: %w", &gomysql.MySQLError{Number: 1205, Message: "Lock wait timeout exceeded"}), http.StatusServiceUnavailable, "1"},
 		{&gomysql.MySQLError{Number: 1213, Message: "Deadlock found"}, http.StatusServiceUnavailable, "1"},
+		{fmt.Errorf("create: %w", gomysql.ErrInvalidConn), http.StatusServiceUnavailable, "2"},
+		{&gomysql.MySQLError{Number: 1040, Message: "Too many connections"}, http.StatusServiceUnavailable, "2"},
 		{ErrNotFound, http.StatusNotFound, ""},
 		{errors.New("boom"), http.StatusInternalServerError, ""},
 	}
@@ -41,6 +44,7 @@ func TestErrorCode(t *testing.T) {
 		code   string
 	}{
 		{&gomysql.MySQLError{Number: 1213}, http.StatusServiceUnavailable, "BUSY"},
+		{driver.ErrBadConn, http.StatusServiceUnavailable, "DB_UNAVAILABLE"},
 		{NewError(http.StatusConflict, "OUT_OF_STOCK", "x"), http.StatusConflict, "OUT_OF_STOCK"},
 		{fmt.Errorf("wrap: %w", ErrNotFound), http.StatusNotFound, "NOT_FOUND"},
 		{errors.New("boom"), http.StatusInternalServerError, "INTERNAL"},

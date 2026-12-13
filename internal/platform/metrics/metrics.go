@@ -44,7 +44,7 @@ var (
 // 业务指标。
 var (
 	// OrderCreate 记录下单结果。result：success（新建成功）/ replayed（幂等重放）/
-	// rejected（4xx 业务拒绝，如库存不足、参数错误）/ error（5xx，含 BUSY）。code 为错误码，成功时为空。
+	// rejected（4xx 业务拒绝，如库存不足、参数错误）/ error（5xx，含 BUSY、DB_UNAVAILABLE）。code 为错误码，成功时为空。
 	OrderCreate = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: Namespace, Subsystem: "order", Name: "create_total",
 		Help: "下单请求结果，按 result 与错误码。",
@@ -87,12 +87,18 @@ var (
 		Namespace: Namespace, Subsystem: "db", Name: "lock_conflicts_total",
 		Help: "锁等待超时或死锁导致返回 503 BUSY 的次数，按路由模板。",
 	}, []string{"route"})
+
+	// DBUnavailable 是因数据库连接类错误（断连、拒绝连接、连接数已满、超时）返回 503 DB_UNAVAILABLE 的请求数。
+	DBUnavailable = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: Namespace, Subsystem: "db", Name: "unavailable_total",
+		Help: "数据库连接类错误导致返回 503 DB_UNAVAILABLE 的次数，按路由模板。",
+	}, []string{"route"})
 )
 
 var all = []prometheus.Collector{
 	HTTPRequests, HTTPDuration, HTTPInFlight,
 	OrderCreate, PaymentCallbacks, OrderExpiryClosed, OrderExpiryFailures, OrderExpiryBacklog, RefundExecutions,
-	DBLockConflicts,
+	DBLockConflicts, DBUnavailable,
 }
 
 // MQState 是 RabbitMQ 连接状态的来源（*mq.Conn 实现）。
