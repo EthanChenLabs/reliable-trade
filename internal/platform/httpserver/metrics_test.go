@@ -16,6 +16,7 @@ func TestMetricsUseRouteTemplate(t *testing.T) {
 	r := newTestEngine()
 	r.GET("/orders/:order_no", func(c *gin.Context) { c.Status(http.StatusOK) })
 	r.POST("/busy", func(c *gin.Context) { WriteError(c, &gomysql.MySQLError{Number: 1205}) })
+	r.POST("/dbdown", func(c *gin.Context) { WriteError(c, gomysql.ErrInvalidConn) })
 	r.GET("/healthz", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	before := func(method, route, code string) float64 {
@@ -25,6 +26,8 @@ func TestMetricsUseRouteTemplate(t *testing.T) {
 	unmatched0 := before("other", "unmatched", "404")
 	panic0 := before("GET", "/panic", "500")
 	busy0 := before("POST", "/busy", "503")
+	dbdown0 := before("POST", "/dbdown", "503")
+	unavailable0 := testutil.ToFloat64(metrics.DBUnavailable.WithLabelValues("/dbdown"))
 	conflicts0 := testutil.ToFloat64(metrics.DBLockConflicts.WithLabelValues("/busy"))
 
 	for _, p := range []string{"/orders/A1", "/orders/B2"} {
@@ -33,6 +36,7 @@ func TestMetricsUseRouteTemplate(t *testing.T) {
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("PROPFIND", "/random/path/123", nil))
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/panic", nil))
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/busy", nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/dbdown", nil))
 
 	if got := before("GET", "/orders/:order_no", "200") - order0; got != 2 {
 		t.Errorf("route template count = %v, want 2", got)
@@ -48,6 +52,15 @@ func TestMetricsUseRouteTemplate(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(metrics.DBLockConflicts.WithLabelValues("/busy")) - conflicts0; got != 1 {
 		t.Errorf("lock conflict count = %v, want 1", got)
+	}
+	if got := before("POST", "/dbdown", "503") - dbdown0; got != 1 {
+		t.Errorf("dbdown count = %v, want 1", got)
+	}
+	if got := testutil.ToFloat64(metrics.DBUnavailable.WithLabelValues("/dbdown")) - unavailable0; got != 1 {
+		t.Errorf("db unavailable count = %v, want 1", got)
+	}
+	if got := testutil.ToFloat64(metrics.DBLockConflicts.WithLabelValues("/dbdown")); got != 0 {
+		t.Errorf("db unavailable counted as lock conflict: %v", got)
 	}
 
 	// 探针不计入：series 数不因 /healthz 增加。

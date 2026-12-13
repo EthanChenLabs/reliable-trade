@@ -85,7 +85,7 @@ func (m *Module) doCreate(c *gin.Context) (bool, error) {
 	return false, nil
 }
 
-// observeCreate 按结果分类计数：success / replayed / rejected（4xx）/ error（5xx，含 BUSY）。
+// observeCreate 按结果分类计数：success / replayed / rejected（4xx）/ error（5xx，含 BUSY、DB_UNAVAILABLE）。
 func observeCreate(replayed bool, err error) {
 	switch {
 	case err == nil && replayed:

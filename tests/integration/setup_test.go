@@ -93,7 +93,17 @@ func setup(dsn string, m *testing.M) (int, error) {
 	verifier, _ := auth.NewHS256(cfg.Auth.JWTSecret)
 	deps := &app.Deps{Config: cfg, Log: log, DB: db, Auth: verifier}
 
-	engine := httpserver.NewEngine("test", log)
+	engine, orders := newEngine(deps)
+	srv := httptest.NewServer(engine)
+	defer srv.Close()
+
+	env = &testEnv{db: db, srv: srv, cfg: cfg, auth: verifier, orders: orders}
+	return m.Run(), nil
+}
+
+// newEngine 按 deps 装配与 cmd/server 相同的路由。
+func newEngine(deps *app.Deps) (http.Handler, *order.Service) {
+	engine := httpserver.NewEngine("test", deps.Log)
 	api := engine.Group("/api/v1")
 	inv := inventory.New(deps)
 	ord := order.New(deps, inv.Service())
@@ -104,11 +114,7 @@ func setup(dsn string, m *testing.M) (int, error) {
 	for _, mod := range []app.Module{users, inv, ord, pay} {
 		mod.RegisterRoutes(api)
 	}
-	srv := httptest.NewServer(engine)
-	defer srv.Close()
-
-	env = &testEnv{db: db, srv: srv, cfg: cfg, auth: verifier, orders: ord.Service()}
-	return m.Run(), nil
+	return engine, ord.Service()
 }
 
 // ---- 数据准备 ----
@@ -174,12 +180,17 @@ type resp struct {
 
 func do(t *testing.T, method, path, token string, body any, headers map[string]string) resp {
 	t.Helper()
+	return doURL(t, env.srv.URL, method, path, token, body, headers)
+}
+
+func doURL(t *testing.T, base, method, path, token string, body any, headers map[string]string) resp {
+	t.Helper()
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, env.srv.URL+path, rd)
+	req, _ := http.NewRequest(method, base+path, rd)
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)

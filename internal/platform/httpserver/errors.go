@@ -31,7 +31,8 @@ var (
 )
 
 // WriteError 把 *Error 按其状态码返回；锁等待超时或死锁返回 503 BUSY（事务已回滚，客户端可原样重试）；
-// 其他错误记录日志并返回 500，不向客户端暴露细节。
+// 数据库连接类错误（断连、拒绝连接、连接数已满、超时）返回 503 DB_UNAVAILABLE，客户端用同一个
+// Idempotency-Key 重试；其他错误记录日志并返回 500，不向客户端暴露细节。
 func WriteError(c *gin.Context, err error) {
 	var e *Error
 	if errors.As(err, &e) {
@@ -43,6 +44,13 @@ func WriteError(c *gin.Context, err error) {
 		logger.FromContext(c.Request.Context()).Warn("request hit lock contention", "error", err, "route", c.FullPath())
 		c.Header("Retry-After", "1")
 		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"code": "BUSY", "message": "resource busy, retry later"})
+		return
+	}
+	if database.IsUnavailable(err) {
+		metrics.DBUnavailable.WithLabelValues(routeOf(c)).Inc()
+		logger.FromContext(c.Request.Context()).Error("database unavailable", "error", err, "route", c.FullPath())
+		c.Header("Retry-After", "2")
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"code": "DB_UNAVAILABLE", "message": "database unavailable, retry later"})
 		return
 	}
 	logger.FromContext(c.Request.Context()).Error("request failed", "error", err, "route", c.FullPath())
@@ -57,6 +65,8 @@ func ErrorCode(err error) (int, string) {
 		return e.Status, e.Code
 	case database.IsDeadlock(err):
 		return http.StatusServiceUnavailable, "BUSY"
+	case database.IsUnavailable(err):
+		return http.StatusServiceUnavailable, "DB_UNAVAILABLE"
 	default:
 		return http.StatusInternalServerError, "INTERNAL"
 	}
