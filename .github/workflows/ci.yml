@@ -124,6 +124,23 @@ jobs:
         run: for f in deploy/k8s/deploy.sh scripts/upgrade.sh scripts/rollback.sh scripts/lib/release.sh scripts/lib/config.sh scripts/ci-docs-only.sh scripts/demo.sh; do bash -n "$f" || exit 1; done
       - name: Check image license script
         run: sh -n scripts/collect-image-licenses.sh
+      - name: Check Prometheus config, rules and manifests
+        shell: bash
+        run: |
+          archive=prometheus-3.17.0.linux-amd64.tar.gz
+          tool_dir=$(mktemp -d)
+          trap 'rm -rf "$tool_dir"' EXIT
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/prometheus/prometheus/releases/download/v3.17.0/$archive" \
+            --output "$tool_dir/$archive"
+          (cd "$tool_dir" && echo "9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427  $archive" | sha256sum --check --strict)
+          tar -xzf "$tool_dir/$archive" -C "$tool_dir" --strip-components=1 prometheus-3.17.0.linux-amd64/promtool
+          cd deploy/k8s/observability
+          "$tool_dir/promtool" check config prometheus.yml
+          "$tool_dir/promtool" test rules rules_test.yml
+          python3 -m json.tool grafana/reliable-trade-canary.json >/dev/null
+          kubectl kustomize . >/dev/null
+          kubectl kustomize grafana >/dev/null
       - name: vet
         run: go vet ./...
       - name: test (unit + integration)

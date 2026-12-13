@@ -1,0 +1,15 @@
+# 可选看板：Grafana（匿名只读，数据源与看板均由文件预置）。
+# 先部署 Prometheus（上一级目录），再 kubectl apply -k deploy/k8s/observability/grafana
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: reliable-trade
+resources:
+  - grafana.yaml
+configMapGenerator:
+  - name: grafana-provisioning
+    files:
+      - datasources.yaml
+      - dashboards.yaml
+  - name: grafana-dashboards
+    files:
+      - reliable-trade-canary.json

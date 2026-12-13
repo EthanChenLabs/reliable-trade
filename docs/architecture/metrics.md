@@ -54,7 +54,7 @@ server 收到 SIGTERM 后，指标端口在业务服务完全退出后才关闭�
 
 ## 灰度分析查询示例
 
-以下查询供 #44 的告警与分析规则参考，`$v` 为待评估版本。
+以下是原始指标上的写法，`$v` 为待评估版本。集群内 Prometheus 已把它们做成按 `version` 聚合的记录规则（含基线与样本量），灰度分析优先查询记录规则，见 [Runbook：Prometheus 与灰度阈值](../runbooks/prometheus.md)。
 
 ```promql
 # 5xx 比例

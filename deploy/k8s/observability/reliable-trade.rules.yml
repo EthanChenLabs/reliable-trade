@@ -1,0 +1,168 @@
+# 灰度分析规则：按 version 计算 5xx 比例、P99、下单成功率与样本量，并以“其他版本”作为基线。
+# 阈值来自计划 §06（初始值，待验证）：5xx 持续超过 1%、P99 超过基线 2 倍、订单成功率比基线低 1 个百分点以上。
+# 说明与查询示例见 docs/runbooks/prometheus.md；改动后运行 promtool test rules rules_test.yml。
+#
+# 命名：<聚合标签>:<指标>:<运算><窗口>。*_baseline 是除该版本外所有版本的合计，只有一个版本在跑时不存在。
+groups:
+  - name: reliable-trade.version.1m
+    interval: 15s
+    rules:
+      - record: version:rt_http_requests:rate1m
+        expr: |
+          sum by (version) (rate(rt_http_requests_total{component="server"}[1m]))
+      - record: version:rt_http_requests_5xx:rate1m
+        expr: |
+          sum by (version) (rate(rt_http_requests_total{component="server",code=~"5.."}[1m]))
+            or 0 * version:rt_http_requests:rate1m
+      - record: version:rt_http_5xx_ratio:rate1m
+        expr: |
+          version:rt_http_requests_5xx:rate1m
+            / (version:rt_http_requests:rate1m > 0)
+      - record: version_le:rt_http_request_duration_seconds_bucket:rate1m
+        expr: |
+          sum by (version, le) (rate(rt_http_request_duration_seconds_bucket{component="server"}[1m]))
+      - record: version:rt_http_request_duration_seconds:p99_rate1m
+        expr: |
+          histogram_quantile(0.99, version_le:rt_http_request_duration_seconds_bucket:rate1m)
+            and version:rt_http_requests:rate1m > 0
+      - record: version:rt_order_create_attempts:rate1m
+        expr: |
+          sum by (version) (rate(rt_order_create_total{result=~"success|error"}[1m]))
+      - record: version:rt_order_create_success:rate1m
+        expr: |
+          sum by (version) (rate(rt_order_create_total{result="success"}[1m]))
+            or 0 * version:rt_order_create_attempts:rate1m
+      - record: version:rt_order_create_success_ratio:rate1m
+        expr: |
+          version:rt_order_create_success:rate1m
+            / (version:rt_order_create_attempts:rate1m > 0)
+      - record: version:rt_http_requests_baseline:rate1m
+        expr: |
+          (sum(version:rt_http_requests:rate1m) - on () group_right version:rt_http_requests:rate1m) > 0
+      - record: version:rt_http_5xx_ratio_baseline:rate1m
+        expr: |
+          (sum(version:rt_http_requests_5xx:rate1m) - on () group_right version:rt_http_requests_5xx:rate1m)
+            / version:rt_http_requests_baseline:rate1m
+      - record: version:rt_http_request_duration_seconds_baseline:p99_rate1m
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le) (version_le:rt_http_request_duration_seconds_bucket:rate1m)
+              - on (le) group_right version_le:rt_http_request_duration_seconds_bucket:rate1m
+          )
+            and version:rt_http_requests_baseline:rate1m
+      - record: version:rt_order_create_attempts_baseline:rate1m
+        expr: |
+          (sum(version:rt_order_create_attempts:rate1m) - on () group_right version:rt_order_create_attempts:rate1m) > 0
+      - record: version:rt_order_create_success_ratio_baseline:rate1m
+        expr: |
+          (sum(version:rt_order_create_success:rate1m) - on () group_right version:rt_order_create_success:rate1m)
+            / version:rt_order_create_attempts_baseline:rate1m
+
+  - name: reliable-trade.version.5m
+    interval: 30s
+    rules:
+      - record: version:rt_http_requests:rate5m
+        expr: |
+          sum by (version) (rate(rt_http_requests_total{component="server"}[5m]))
+      - record: version:rt_http_requests_5xx:rate5m
+        expr: |
+          sum by (version) (rate(rt_http_requests_total{component="server",code=~"5.."}[5m]))
+            or 0 * version:rt_http_requests:rate5m
+      - record: version:rt_http_5xx_ratio:rate5m
+        expr: |
+          version:rt_http_requests_5xx:rate5m
+            / (version:rt_http_requests:rate5m > 0)
+      - record: version_le:rt_http_request_duration_seconds_bucket:rate5m
+        expr: |
+          sum by (version, le) (rate(rt_http_request_duration_seconds_bucket{component="server"}[5m]))
+      - record: version:rt_http_request_duration_seconds:p99_rate5m
+        expr: |
+          histogram_quantile(0.99, version_le:rt_http_request_duration_seconds_bucket:rate5m)
+            and version:rt_http_requests:rate5m > 0
+      - record: version:rt_order_create_attempts:rate5m
+        expr: |
+          sum by (version) (rate(rt_order_create_total{result=~"success|error"}[5m]))
+      - record: version:rt_order_create_success:rate5m
+        expr: |
+          sum by (version) (rate(rt_order_create_total{result="success"}[5m]))
+            or 0 * version:rt_order_create_attempts:rate5m
+      - record: version:rt_order_create_success_ratio:rate5m
+        expr: |
+          version:rt_order_create_success:rate5m
+            / (version:rt_order_create_attempts:rate5m > 0)
+      - record: version:rt_http_requests_baseline:rate5m
+        expr: |
+          (sum(version:rt_http_requests:rate5m) - on () group_right version:rt_http_requests:rate5m) > 0
+      - record: version:rt_http_5xx_ratio_baseline:rate5m
+        expr: |
+          (sum(version:rt_http_requests_5xx:rate5m) - on () group_right version:rt_http_requests_5xx:rate5m)
+            / version:rt_http_requests_baseline:rate5m
+      - record: version:rt_http_request_duration_seconds_baseline:p99_rate5m
+        expr: |
+          histogram_quantile(0.99,
+            sum by (le) (version_le:rt_http_request_duration_seconds_bucket:rate5m)
+              - on (le) group_right version_le:rt_http_request_duration_seconds_bucket:rate5m
+          )
+            and version:rt_http_requests_baseline:rate5m
+      - record: version:rt_order_create_attempts_baseline:rate5m
+        expr: |
+          (sum(version:rt_order_create_attempts:rate5m) - on () group_right version:rt_order_create_attempts:rate5m) > 0
+      - record: version:rt_order_create_success_ratio_baseline:rate5m
+        expr: |
+          (sum(version:rt_order_create_success:rate5m) - on () group_right version:rt_order_create_success:rate5m)
+            / version:rt_order_create_attempts_baseline:rate5m
+
+  - name: reliable-trade.samples
+    interval: 30s
+    rules:
+      - record: version:rt_http_requests:increase5m
+        expr: |
+          sum by (version) (increase(rt_http_requests_total{component="server"}[5m]))
+      - record: version:rt_order_create_samples:increase5m
+        expr: |
+          sum by (version) (increase(rt_order_create_total{result=~"success|error"}[5m]))
+      - record: version:rt_analysis_sample_sufficient:5m
+        expr: |
+          # 1 = 5 分钟内至少 100 个请求且至少 30 笔下单（成功 + 5xx），样本不足时为 0。
+          # 样本不足时不得据此判定发布成功（计划 §06）。
+          (version:rt_http_requests:increase5m >= bool 100)
+            * ((version:rt_order_create_samples:increase5m >= bool 30) or 0 * version:rt_http_requests:increase5m)
+
+  - name: reliable-trade.alerts
+    rules:
+      - alert: RTVersionHigh5xxRatio
+        expr: |
+          version:rt_http_5xx_ratio:rate5m > 0.01
+            and version:rt_http_requests:increase5m >= 100
+        for: 2m
+        labels: {severity: critical, threshold: plan-06}
+        annotations:
+          summary: "版本 {{ $labels.version }} 5xx 比例 {{ $value | humanizePercentage }}，超过 1%"
+          description: "暂停扩量或回滚（计划 §06）。查询 version:rt_http_5xx_ratio:rate5m。"
+      - alert: RTVersionP99Regression
+        expr: |
+          version:rt_http_request_duration_seconds:p99_rate5m
+              > 2 * version:rt_http_request_duration_seconds_baseline:p99_rate5m
+            and version:rt_http_request_duration_seconds:p99_rate5m > 0.05
+            and version:rt_http_requests:increase5m >= 100
+        for: 2m
+        labels: {severity: critical, threshold: plan-06}
+        annotations:
+          summary: "版本 {{ $labels.version }} P99 {{ $value | humanizeDuration }}，超过其他版本的 2 倍"
+          description: "低于 50ms 的 P99 不判定（直方图分桶粒度）。只有一个版本运行时没有基线，不会触发。"
+      - alert: RTVersionOrderSuccessDrop
+        expr: |
+          version:rt_order_create_success_ratio:rate5m
+              < version:rt_order_create_success_ratio_baseline:rate5m - 0.01
+            and version:rt_order_create_samples:increase5m >= 30
+        for: 2m
+        labels: {severity: critical, threshold: plan-06}
+        annotations:
+          summary: "版本 {{ $labels.version }} 下单成功率 {{ $value | humanizePercentage }}，比其他版本低 1 个百分点以上"
+          description: "成功率 = success / (success + error)，不含幂等重放与 4xx 业务拒绝。"
+      - alert: RTScrapeTargetDown
+        expr: up{job=~"trade-server|trade-worker"} == 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} 抓取失败：{{ $labels.pod }}"

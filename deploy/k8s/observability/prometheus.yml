@@ -1,0 +1,62 @@
+# 集群内 Prometheus 抓取配置（单副本，实验用）。只发现本命名空间内的 Pod。
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+# 与本文件放在同一个 ConfigMap / 目录下
+rule_files:
+  - "*.rules.yml"
+
+scrape_configs:
+  # server：独立指标端口（容器端口名 metrics，:9090）
+  - job_name: trade-server
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {own_namespace: true}
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name]
+        regex: trade-server;metrics
+        action: keep
+      # 未就绪但仍在运行的 Pod（启动中、摘流中）照常抓取，摘流期间的数据也要算进去
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        target_label: app
+      # 灰度标签：网关 / Argo Rollouts 接入后若在 Pod 上标 track=stable|canary，这里一并带上；
+      # 规则按指标自带的 version 标签区分版本，不依赖 track。
+      - source_labels: [__meta_kubernetes_pod_label_track]
+        target_label: track
+      - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+        target_label: rollouts_pod_template_hash
+
+  # worker：探针端口（容器端口名 http，:8081）兼做 /metrics
+  - job_name: trade-worker
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {own_namespace: true}
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name]
+        regex: trade-worker;http
+        action: keep
+      # 未就绪但仍在运行的 Pod（启动中、摘流中）照常抓取，摘流期间的数据也要算进去
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        target_label: app
+      # 灰度标签：网关 / Argo Rollouts 接入后若在 Pod 上标 track=stable|canary，这里一并带上；
+      # 规则按指标自带的 version 标签区分版本，不依赖 track。
+      - source_labels: [__meta_kubernetes_pod_label_track]
+        target_label: track
+      - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+        target_label: rollouts_pod_template_hash
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
