@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 手动回滚：恢复到某条发布记录的「镜像 + trade-config」。数据库迁移不回退。
+# 手动回滚：把 Pod 模板切回某条发布记录的「镜像 + 配置（trade-config-<hash>）」。数据库迁移不回退。
 #
 #   scripts/rollback.sh                    回到上一个已知良好版本（见下）
 #   scripts/rollback.sh --to RECORD        回到指定发布记录（名称见 --list）
@@ -60,7 +60,7 @@ cat <<PLAN
               worker=$worker_now
   目标        ${target_record:-（无记录，只换镜像）}
   目标镜像    $target_image
-  配置        $([[ -n $target_record ]] && echo "恢复为记录中的 trade-config" || echo "保持当前 trade-config")
+  配置        $([[ -n $target_record ]] && echo "切回记录中的配置 $(record_field "$target_record" config.env | config_name_of_env)" || echo "保持当前配置（server 与 worker 不同时取 worker 的）")
   数据库      迁移版本 $schema_now$([[ -n ${target_schema:-} ]] && echo "（目标版本发布时为 $target_schema）")，不回退
 PLAN
 if [[ -z $yes ]]; then
@@ -95,19 +95,26 @@ else
   log "迁移版本 $schema_now，与目标版本一致"
 fi
 
-step "3/5 恢复配置"
+step "3/5 准备配置"
+# 不改写任何 ConfigMap：按记录内容找到（或在被回收后重建）同名的不可变配置，下一步把模板指向它。
 if [[ -n $target_record ]]; then
   tmp=$(mktemp)
   record_field "$target_record" config.env >"$tmp"
-  k create configmap trade-config --from-env-file="$tmp" --dry-run=client -o yaml | k apply -f - >/dev/null
+  target_config=$(ensure_config "$tmp") || die "无法准备 $target_record 的配置"
   rm -f "$tmp"
-  log "trade-config 已恢复为 $target_record 中的内容"
+  log "使用 $target_record 的配置 $target_config"
 else
-  log "无记录，保持当前配置"
+  target_config=$(deployed_config server)
+  worker_config=$(deployed_config worker)
+  if [[ $worker_config != "$target_config" ]]; then
+    # 部分发布：server 先滚动，worker 还引用升级前的配置。
+    target_config=$worker_config
+  fi
+  log "无记录，保持当前配置 $target_config"
 fi
 
-step "4/5 回退镜像并滚动更新"
-rollout_image "$target_image" "rollback to $target_image (${target_record:-image})"
+step "4/5 回退镜像与配置并滚动更新"
+rollout_image "$target_image" "$target_config" "rollback to $target_image (${target_record:-image})"
 rec=$(save_record rollback "rollback from $server_now")
 log "已保存发布记录 $rec"
 

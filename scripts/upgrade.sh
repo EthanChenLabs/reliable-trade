@@ -33,8 +33,9 @@ require_rollouts_settled
 require_schema_clean
 from=$(current_image)
 [[ -n $from ]] || die "server 与 worker 镜像不一致（$(image_of server) / $(image_of worker)），先用 scripts/rollback.sh 恢复到一致版本"
+from_config=$(current_config)
 read -r schema_before _ < <(schema_state)
-log "当前镜像 $from，迁移版本 $schema_before"
+log "当前镜像 $from，配置 $from_config，迁移版本 $schema_before"
 if [[ $from == "$image" ]]; then
   log "目标镜像与当前相同，将只更新配置与清单"
 fi
@@ -50,12 +51,15 @@ fi
 
 step "3/5 迁移与滚动更新（deploy/k8s/deploy.sh）"
 if ! IMAGE=$image KUBE_CONTEXT=$context NAMESPACE=$namespace bash "$repo_root/deploy/k8s/deploy.sh"; then
-  now=$(current_image)
-  if [[ $now == "$from" ]]; then
-    echo "升级失败，应用仍是 $from（迁移失败时不会改动应用）。查看上方日志；迁移失败的处理见 Runbook。" >&2
+  if [[ $(image_of server) == "$from" && $(image_of worker) == "$from" &&
+        $(deployed_config server) == "$from_config" && $(deployed_config worker) == "$from_config" ]]; then
+    echo "升级失败，应用仍是 $from + $from_config（迁移或配置校验失败时不会改动应用）。查看上方日志；迁移失败的处理见 Runbook。" >&2
   else
-    echo "升级失败，应用处于部分发布状态（server=$(image_of server) worker=$(image_of worker)）。" >&2
-    echo "回滚：scripts/rollback.sh（目标为 $last：$from）" >&2
+    echo "升级失败，应用处于部分发布状态：" >&2
+    echo "  server=$(image_of server) $(deployed_config server)" >&2
+    echo "  worker=$(image_of worker) $(deployed_config worker)" >&2
+    echo "旧副本仍引用 $from_config，即使重启也加载旧配置，可以在排查后再回滚。" >&2
+    echo "回滚：scripts/rollback.sh（目标为 $last：$from + $from_config）" >&2
   fi
   exit 1
 fi

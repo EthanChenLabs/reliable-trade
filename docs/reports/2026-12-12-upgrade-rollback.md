@@ -63,7 +63,7 @@ v0.2.0 的代码不知道这一列，GORM 的 INSERT 不带它，MySQL 填默认
 
 ## 发现与后续
 
-1. **失败的发布会先替换共享 ConfigMap**（场景 4）。`deploy.sh` 在滚动前 apply `trade-config`，新 Pod 起不来时旧 Pod 虽然还在服务，但它们一旦重启（节点重启、被驱逐、liveness 失败）就会读到坏配置。本次用「部分发布时尽快回滚」写入 Runbook。彻底的做法是让配置随版本命名（如 `trade-config-<hash>`，Pod 模板引用对应名称），旧 ReplicaSet 永远引用旧配置。这也是 V0.3 引入灰度时要解决的问题，届时一并处理。
+1. **失败的发布会先替换共享 ConfigMap**（场景 4）。`deploy.sh` 在滚动前 apply `trade-config`，新 Pod 起不来时旧 Pod 虽然还在服务，但它们一旦重启（节点重启、被驱逐、liveness 失败）就会读到坏配置。本次用「部分发布时尽快回滚」写入 Runbook。彻底的做法是让配置随版本命名（如 `trade-config-<hash>`，Pod 模板引用对应名称），旧 ReplicaSet 永远引用旧配置。这也是 V0.3 引入灰度时要解决的问题，届时一并处理。**已由 [#41](https://github.com/EthanChenLabs/reliable-trade/issues/41) 解决**：配置改为不可变的 `trade-config-<hash>`，Runbook 中的权宜说明已删除。
 2. **对账程序打进了应用镜像**。原镜像只有 server / worker / migrate，发布后无法在集群内对账。现在镜像包含 `/app/reconcile`，脚本以一次性 Job 运行（`deploy/k8s/reconcile.yaml`）。早于本 PR 的镜像没有这个文件；回滚到这类镜像时，脚本默认用回滚前的镜像对账，所以不受影响。
 3. 演练没有覆盖从 GHCR 拉取正式标签（仓库还没有 `v0.2.x` 标签）。打出 v0.2.0、v0.2.1 两个标签后，应按 Runbook 在本机 K3s 上再走一遍场景 1、2。
 

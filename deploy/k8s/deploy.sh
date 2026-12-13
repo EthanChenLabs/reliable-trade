@@ -7,6 +7,8 @@ namespace=${NAMESPACE:-reliable-trade}
 image=${IMAGE:-ghcr.io/ethanchenlabs/reliable-trade:$(git rev-parse HEAD)}
 echo "context=$context namespace=$namespace image=$image"
 k() { kubectl --context "$context" --namespace "$namespace" "$@"; }
+# shellcheck source=../../scripts/lib/config.sh
+source ../../scripts/lib/config.sh
 
 existing=$(k get namespace "$namespace" --ignore-not-found -o name)
 if [[ -z $existing ]]; then
@@ -51,15 +53,23 @@ for dep in mysql redis rabbitmq; do
   k rollout status "statefulset/$dep" --timeout=300s
 done
 
+# 配置按内容命名（trade-config-<hash>，见 scripts/lib/config.sh）。新建一份不可变 ConfigMap 不影响运行中的 Pod，
+# 旧 ReplicaSet 继续引用旧配置；迁移 Job 先用新配置启动一次，配置无法通过校验时在改动应用之前失败。
+config_tmp=$(mktemp)
+config_env_of_file config.yaml >"$config_tmp"
+config=$(ensure_config "$config_tmp")
+rm -f "$config_tmp"
+echo "配置 $config"
+
 # 使用 generateName 保留各次迁移的结果。失败时不更改运行中的应用。
-render() { k set image --local -f "$1.yaml" "*=$image" -o yaml; }
-job=$(render migrate | k create -f - -o name)
+render() { k set image --local -f "$1.yaml" "*=$image" -o yaml | k patch --local -f - -o yaml -p "$2"; }
+job=$(render migrate "$(config_patch migrate "$config")" | k create -f - -o name)
 echo "迁移任务 $job"
 deadline=$((SECONDS + 210))
 until k wait --for=condition=complete "$job" --timeout=5s 2>/dev/null; do
   failed=$(k get "$job" -o jsonpath='{.status.conditions[?(@.type=="Failed")].status}')
   if [[ $failed == True || $SECONDS -ge $deadline ]]; then
-    echo "迁移失败或超时，停止发布" >&2
+    echo "迁移失败或超时，停止发布（迁移 Job 使用新配置 $config，配置校验失败也会在这里停止）" >&2
     k describe "$job" >&2
     k logs "$job" >&2 || true
     exit 1
@@ -67,14 +77,13 @@ until k wait --for=condition=complete "$job" --timeout=5s 2>/dev/null; do
 done
 k logs "$job"
 
-k apply -f config.yaml -f service.yaml
-config=$(k get configmap trade-config -o jsonpath='{.metadata.resourceVersion}')
+k apply -f service.yaml
 secret=$(k get secret trade-secrets -o jsonpath='{.metadata.resourceVersion}')
 for component in server worker; do
-  # 环境变量只在创建 Pod 时加载，配置版本变化也要触发滚动更新。
-  render "$component" | k patch --local -f - --type merge -o yaml \
-    -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"trade-config-version\":\"$config-$secret\"}}}}}" |
+  # 配置名变化本身就会触发滚动更新；Secret 仍是共享的，用注解记录其版本以便轮换后重建 Pod。
+  render "$component" "$(config_patch "$component" "$config" "\"metadata\":{\"annotations\":{\"trade-secret-version\":\"$secret\"}}")" |
     k apply -f -
   k rollout status "deployment/$component" --timeout="${ROLLOUT_TIMEOUT:-300s}"
 done
+gc_configs
 k get pods,services
