@@ -27,8 +27,13 @@ func requestRefund(t *testing.T, token, no, key string) resp {
 
 func refundCallback(t *testing.T, n mockchannel.RefundNotification, secret string) resp {
 	t.Helper()
+	return refundCallbackURL(t, env.srv.URL, n, secret)
+}
+
+func refundCallbackURL(t *testing.T, base string, n mockchannel.RefundNotification, secret string) resp {
+	t.Helper()
 	_, sig := mockchannel.EncodeRefund(secret, n)
-	return do(t, http.MethodPost, "/api/v1/refunds/callbacks/mock", "", n, map[string]string{mockchannel.SignatureHeader: sig})
+	return doURL(t, base, http.MethodPost, "/api/v1/refunds/callbacks/mock", "", n, map[string]string{mockchannel.SignatureHeader: sig})
 }
 
 func (f *fixture) dueRefund(t *testing.T) payment.RefundCandidate {
