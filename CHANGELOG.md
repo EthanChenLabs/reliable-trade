@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 可启用 Argo Rollouts 接管 server。内部租户验证后按 Prometheus 指标自动推进 `5% → 20% → 50% → 100%`，异常中止时由 Gateway API 切回 stable（#48）。
 - 按租户固定分流：`scripts/canary.sh tenant allowlist` / `tenant hash` 通过租户路由代理验证 JWT，再按租户 ID 选择 stable 或 canary。中止会将白名单和哈希流量一并切回 stable（#46，ADR 0006）。
 - 网关按权重分流 stable / canary：入口改用 Gateway API（`Gateway trade-gateway` + `HTTPRoute server`），K3s 上由自带 Traefik 实现（`deploy/k8s/gateway/k3s-traefik-gateway-api.yaml` 一次性启用），选型见 ADR 0005。新增 `server-stable`、`server-canary` 两组 Service；`TRACK=canary deploy.sh` 部署与 stable 共用清单的 `server-canary`；`scripts/canary.sh start|weight|status|abort|promote` 手动调整权重、中止和晋升，stable 保持原副本数。`rollback.sh` 第一步先把灰度流量切回 stable。演练报告见 `docs/reports/2026-12-13-gateway-canary-weights.md`（#45）。
 - Prometheus 指标：server 在独立端口 `:9090/metrics`（`RT_METRICS_ADDR`）导出，worker 在 `-health-addr` 探针端口导出。包含 HTTP 请求数 / 延迟直方图 / 状态码（按路由模板），下单结果、支付与退款回调结果、超时关单数量与积压、退款执行结果，MySQL 连接池、锁冲突（503 BUSY）、RabbitMQ 连接状态；所有 `rt_*` 指标带 `version` 标签。清单见 `docs/architecture/metrics.md`（#42）。

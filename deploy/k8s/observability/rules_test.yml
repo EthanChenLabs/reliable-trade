@@ -5,6 +5,31 @@ rule_files:
 evaluation_interval: 15s
 
 tests:
+  - name: rollout signals ignore unassigned pods and require revision-local samples
+    interval: 15s
+    input_series:
+      - series: 'rt_http_requests_total{component="server",version="same",rollouts_pod_template_hash="stable",code="200"}'
+        values: '0+20x40'
+      - series: 'rt_http_requests_total{component="server",version="same",rollouts_pod_template_hash="candidate",code="200"}'
+        values: '0+1x40'
+      - series: 'rt_http_requests_total{component="server",version="same",rollouts_pod_template_hash="candidate",code="500"}'
+        values: '0+1x40'
+      - series: 'rt_http_requests_total{component="server",version="same",code="500"}'
+        values: '0+50x40'
+      - series: 'rt_order_create_total{version="same",rollouts_pod_template_hash="stable",result="success"}'
+        values: '0+3x40'
+      - series: 'rt_order_create_total{version="same",rollouts_pod_template_hash="candidate",result="success"}'
+        values: '0+1x40'
+    promql_expr_test:
+      - expr: rollout:trade_http_5xx_ratio:5m
+        eval_time: 10m
+        exp_samples:
+          - {labels: 'rollout:trade_http_5xx_ratio:5m{rollouts_pod_template_hash="stable"}', value: 0}
+      - expr: rollout:trade_order_success_ratio:5m
+        eval_time: 10m
+        exp_samples:
+          - {labels: 'rollout:trade_order_success_ratio:5m{rollouts_pod_template_hash="stable"}', value: 1}
+
   # v1 稳定版：4 req/s 全部 200、耗时 ≤25ms，下单 1 笔/秒全部成功。
   # v2 金丝雀：1 req/s，其中 2% 为 500，耗时落在 (0.25s, 0.5s]；下单 0.2 笔/秒，成功率 90%。
   - name: canary breaches all three thresholds

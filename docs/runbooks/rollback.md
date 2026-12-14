@@ -12,6 +12,8 @@
 
 ## 工具
 
+已启用 Argo Rollouts 的命名空间使用[自动灰度发布流程](argo-rollouts.md)。
+
 | 命令 | 作用 |
 |---|---|
 | `scripts/upgrade.sh [IMAGE]` | 前置检查 → 保存升级前状态 → `deploy.sh`（迁移 Job + 滚动更新）→ 保存发布记录 → 对账 |

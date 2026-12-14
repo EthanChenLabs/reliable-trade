@@ -51,14 +51,19 @@ release_lock() {
 }
 
 require_installed() {
-  local c
+  local c kind
   for c in "${components[@]}"; do
-    k get deployment "$c" -o name >/dev/null 2>&1 ||
-      die "命名空间 $namespace 中没有 deployment/$c。首次安装请运行 deploy/k8s/deploy.sh"
+    kind=$(workload_kind "$c")
+    k get "$kind/$c" -o name >/dev/null 2>&1 ||
+      die "命名空间 $namespace 中没有 $kind/$c。首次安装请运行 deploy/k8s/deploy.sh"
   done
 }
 
-image_of() { k get deployment "$1" -o go-template='{{(index .spec.template.spec.containers 0).image}}'; }
+workload_kind() {
+  if [[ $1 == server ]] && rollout_exists; then echo rollout; else echo deployment; fi
+}
+
+image_of() { k get "$(workload_kind "$1")/$1" -o go-template='{{(index .spec.template.spec.containers 0).image}}'; }
 
 # 运行中的镜像。server 与 worker 不一致时返回空，调用方据此判断为「部分发布」。
 current_image() {
@@ -71,7 +76,7 @@ current_image() {
 }
 
 # 运行中的配置名与内容，以 server 的 Pod 模板为准。
-current_config() { deployed_config server; }
+current_config() { deployed_config server "$(workload_kind server)"; }
 config_env() { config_env_of "$(current_config)"; }
 
 # 输出「版本 dirty」，如 "8 0"；还没有迁移表时输出 "0 0"。
@@ -99,6 +104,10 @@ require_schema_clean() {
 require_rollouts_settled() {
   local c paused
   for c in "${components[@]}"; do
+    if [[ $(workload_kind "$c") == rollout ]]; then
+      argo status server --timeout=5s >/dev/null 2>&1 || die "server Rollout 尚未完成，请检查 scripts/canary.sh status"
+      continue
+    fi
     paused=$(k get deployment "$c" -o go-template='{{if .spec.paused}}true{{end}}')
     if [[ $paused == true ]]; then
       die "deployment/$c 处于暂停状态。确认原因后执行 kubectl -n $namespace rollout resume deployment/$c"
@@ -115,11 +124,14 @@ record_field() { k get configmap "$1" -o go-template="{{index .data \"$2\"}}"; }
 
 # save_record KIND NOTE：把当前运行状态保存为一条记录，输出记录名。
 save_record() {
-  local kind=$1 note=${2:-} name image version dirty tmp rev
+  local kind=$1 note=${2:-} name image version dirty tmp rev rollout_revision=""
   image=$(current_image)
   [[ -n $image ]] || die "server 与 worker 镜像不一致，不能保存发布记录"
   read -r version dirty < <(schema_state)
   rev=$(git -C "$repo_root" rev-parse --short HEAD 2>/dev/null || echo unknown)
+  if rollout_exists; then
+    rollout_revision=$(rollout_field '{.metadata.annotations.rollout\.argoproj\.io/revision}')
+  fi
   name="trade-release-$(date -u +%Y%m%d-%H%M%S)"
   tmp=$(mktemp)
   config_env >"$tmp"
@@ -131,6 +143,7 @@ save_record() {
     --from-literal=created="$(date -u +%FT%TZ)" \
     --from-literal=operator="${USER:-unknown}@$(hostname)" \
     --from-literal=git-rev="$rev" \
+    --from-literal=rollout-revision="$rollout_revision" \
     --from-literal=note="$note" \
     --from-file=config.env="$tmp" >/dev/null
   rm -f "$tmp"
@@ -145,8 +158,12 @@ save_record() {
 
 # 当前运行状态（镜像 + 配置）是否与某条记录一致。
 matches_record() {
-  local name=$1 tmp
+  local name=$1 tmp revision
   [[ "$(current_image)" == "$(record_field "$name" image)" ]] || return 1
+  if rollout_exists; then
+    revision=$(record_field "$name" rollout-revision)
+    [[ $revision == "$(rollout_field '{.metadata.annotations.rollout\.argoproj\.io/revision}')" ]] || return 1
+  fi
   tmp=$(mktemp)
   record_field "$name" config.env >"$tmp"
   if config_env | diff -q - "$tmp" >/dev/null; then
@@ -201,14 +218,23 @@ run_reconcile() {
 
 # rollout_image IMAGE CONFIG CAUSE：把 Pod 模板切到指定镜像与配置名，然后逐个等待滚动完成。
 rollout_image() {
-  local image=$1 config=$2 cause=$3 c secret patch
-  secret=$(k get secret trade-secrets -o jsonpath='{.metadata.resourceVersion}')
+  local image=$1 config=$2 cause=$3 revision=${4:-} c
   for c in "${components[@]}"; do
-    patch="{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"trade-secret-version\":\"$secret\"}},\"spec\":{\"containers\":[{\"name\":\"$c\",\"image\":\"$image\",\"envFrom\":[{\"configMapRef\":{\"name\":\"$config\"}}]}]}}}}"
-    k patch deployment "$c" --type strategic -p "$patch" >/dev/null
-    k annotate deployment "$c" --overwrite kubernetes.io/change-cause="$cause" >/dev/null
-    k rollout status "deployment/$c" --timeout="${ROLLOUT_TIMEOUT:-300s}"
+    if [[ $(workload_kind "$c") == rollout ]]; then
+      argo_restore "$image" "$config" "$revision"
+    else
+      update_deployment "$c" "$image" "$config" "$cause"
+    fi
   done
+}
+
+update_deployment() {
+  local c=$1 image=$2 config=$3 cause=$4 secret patch
+  secret=$(k get secret trade-secrets -o jsonpath='{.metadata.resourceVersion}')
+  patch=$(config_patch "$c" "$config" "\"metadata\":{\"annotations\":{\"trade-secret-version\":\"$secret\"}}")
+  k patch "deployment/$c" --type strategic -p "$patch" >/dev/null
+  k annotate "deployment/$c" --overwrite kubernetes.io/change-cause="$cause" >/dev/null
+  k rollout status "deployment/$c" --timeout="${ROLLOUT_TIMEOUT:-300s}"
 }
 
 # 网关路由（ADR 0005、0006）：同一条根路由在原生权重和租户路由间切换。
@@ -279,3 +305,6 @@ route_wait_accepted() {
   done
   die "网关尚未确认最新 HTTPRoute $route_name，保留 canary 副本"
 }
+
+# shellcheck source=scripts/lib/rollouts.sh
+source "$repo_root/scripts/lib/rollouts.sh"

@@ -68,9 +68,13 @@ status() {
 cmd=${1:-}
 case $cmd in
   status)
-    status
+    if rollout_exists; then argo get rollout server; else status; fi
     ;;
   start)
+    if rollout_exists; then
+      shift
+      exec bash "$repo_root/scripts/upgrade.sh" "$@"
+    fi
     if [[ -n ${2:-} ]]; then
       image=$2
     elif tag=$(git -C "$repo_root" describe --exact-match --tags --match 'v*' 2>/dev/null); then
@@ -91,6 +95,7 @@ case $cmd in
     log "canary 已就绪，权重仍为 0。用 scripts/canary.sh weight N 逐步放量"
     ;;
   weight)
+    if rollout_exists; then die "公开路由由 Argo Rollouts 按阶段调整，请使用 status、promote 或 abort"; fi
     n=${2:-}
     [[ $n =~ ^[0-9]{1,3}$ ]] && ((10#$n <= 100)) || die "weight 需要 0–100 的整数"
     n=$((10#$n))
@@ -110,6 +115,13 @@ case $cmd in
       hash) [[ $value =~ ^[0-9]{1,3}$ ]] && ((10#$value <= 100)) || die "hash 需要 0–100 的整数" ;;
       *) die "tenant 需要 allowlist <ID,ID> 或 hash <0–100>" ;;
     esac
+    if rollout_exists; then
+      acquire_lock
+      rollout_require_preview
+      configure_tenant_router "$mode" "$value" "${TENANT_ROUTER_IMAGE:-$(image_of server)}" server:8080
+      log "内部租户验证：kubectl -n $namespace port-forward service/tenant-router 18081:8080"
+      exit 0
+    fi
     require_route
     acquire_lock
     require_canary_ready
@@ -119,19 +131,16 @@ case $cmd in
       route_wait_accepted
       sleep "${DRAIN_SECONDS:-10}"
     fi
-    image=${TENANT_ROUTER_IMAGE:-$(image_of "$canary")}
-    secret=$(k get secret trade-secrets -o jsonpath='{.metadata.resourceVersion}')
-    gateway_dir="$repo_root/deploy/k8s/gateway"
-    k apply -f "$gateway_dir/tenant-router-service.yaml"
-    k set image --local -f "$gateway_dir/tenant-router.yaml" "tenant-router=$image" -o yaml |
-      k set env --local -f - "RT_TENANT_ROUTING_MODE=$mode" "RT_TENANT_ROUTING_VALUE=$value" -o yaml |
-      k patch --local -f - --type merge -o yaml -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"trade-secret-version\":\"$secret\"}}}}}" |
-      k apply -f -
-    k rollout status deployment/tenant-router --timeout="${ROLLOUT_TIMEOUT:-300s}"
+    configure_tenant_router "$mode" "$value" "${TENANT_ROUTER_IMAGE:-$(image_of "$canary")}" server-stable:8080
     route_refresh && route_set_tenant || die "路由已变化或更新失败，租户分流未启用，检查 status 后重试"
     log "已启用租户分流：$mode $value"
     ;;
   abort)
+    if rollout_exists; then
+      rollout_abort
+      argo get rollout server
+      exit 0
+    fi
     # 止损优先：即使另一个发布持有锁，也把全部流量切回 stable；
     # 拿不到锁时不缩容 canary，避免与正在进行的 start/promote 冲突。
     require_route
@@ -146,6 +155,15 @@ case $cmd in
     status
     ;;
   promote)
+    if rollout_exists; then
+      acquire_lock
+      rollout_require_preview
+      rollout_stop_preview
+      rollout_require_preview
+      argo promote server
+      log "已开启按指标推进的公开灰度。Rollout 健康后运行 scripts/upgrade.sh --finish 更新 worker 并对账"
+      exit 0
+    fi
     require_route
     k get deployment "$canary" -o name >/dev/null 2>&1 || die "没有 $canary"
     ((  $(canary_ready) > 0 )) || die "$canary 没有就绪副本，无可晋升的版本"

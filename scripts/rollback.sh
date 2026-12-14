@@ -71,7 +71,9 @@ fi
 step "1/5 停止扩量"
 acquire_lock "$force"
 # 灰度进行中时先把流量全部切回 stable，canary 副本保留，事后用 scripts/canary.sh abort 缩容。
-if route_exists; then
+if rollout_exists; then
+  rollout_abort
+elif route_exists; then
   route_load
   if [[ $route_canary != 0 || -n $route_tenant ]]; then
     route_stop_canary
@@ -83,6 +85,7 @@ if [[ -n $(k get hpa -o name 2>/dev/null) ]]; then
   log "注意：命名空间里存在 HPA，回滚期间副本数可能变化：$(k get hpa -o name | tr '\n' ' ')"
 fi
 for c in "${components[@]}"; do
+  if [[ $(workload_kind "$c") == rollout ]]; then continue; fi
   if [[ $(k get deployment "$c" -o go-template='{{if .spec.paused}}true{{end}}') == true ]]; then
     log "deployment/$c 处于暂停状态，恢复后才能回滚"
     k rollout resume "deployment/$c" >/dev/null
@@ -112,7 +115,7 @@ if [[ -n $target_record ]]; then
   rm -f "$tmp"
   log "使用 $target_record 的配置 $target_config"
 else
-  target_config=$(deployed_config server)
+  target_config=$(current_config)
   worker_config=$(deployed_config worker)
   if [[ $worker_config != "$target_config" ]]; then
     # 部分发布：server 先滚动，worker 还引用升级前的配置。
@@ -122,7 +125,9 @@ else
 fi
 
 step "4/5 回退镜像与配置并滚动更新"
-rollout_image "$target_image" "$target_config" "rollback to $target_image (${target_record:-image})"
+target_revision=""
+if [[ -n $target_record ]] && rollout_exists; then target_revision=$(record_field "$target_record" rollout-revision); fi
+rollout_image "$target_image" "$target_config" "rollback to $target_image (${target_record:-image})" "$target_revision"
 rec=$(save_record rollback "rollback from $server_now")
 log "已保存发布记录 $rec"
 

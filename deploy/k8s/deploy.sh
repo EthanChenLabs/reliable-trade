@@ -3,17 +3,24 @@
 #   TRACK=stable（默认）：迁移 → Service / 网关路由 → 滚动更新 server、worker。
 #   TRACK=canary：迁移 → 把 server.yaml 渲染为 server-canary（CANARY_REPLICAS 个副本）并等待就绪，不动 stable 与 worker，
 #                 也不改网关权重；由 scripts/canary.sh start 调用。
+#   TRACK=rollout：跑迁移后更新已经启用的 Argo Rollout，worker 由 upgrade.sh --finish 更新。
 set -euo pipefail
 cd "$(dirname "$0")"
 context=${KUBE_CONTEXT:-$(kubectl config current-context)}
 namespace=${NAMESPACE:-reliable-trade}
 image=${IMAGE:-ghcr.io/ethanchenlabs/reliable-trade:$(git rev-parse HEAD)}
 track=${TRACK:-stable}
-case $track in stable|canary) ;; *) echo "TRACK 只能是 stable 或 canary" >&2; exit 1 ;; esac
+case $track in stable|canary|rollout) ;; *) echo "TRACK 只能是 stable、canary 或 rollout" >&2; exit 1 ;; esac
 echo "context=$context namespace=$namespace image=$image track=$track"
 k() { kubectl --context "$context" --namespace "$namespace" "$@"; }
 # shellcheck source=../../scripts/lib/config.sh
 source ../../scripts/lib/config.sh
+if rollout_exists; then
+  [[ $track == rollout ]] || { echo "server 已由 Argo Rollouts 管理，请使用 scripts/upgrade.sh" >&2; exit 1; }
+elif [[ $track == rollout ]]; then
+  echo "先用 scripts/upgrade.sh --enable-rollouts 初始化 Rollout" >&2
+  exit 1
+fi
 
 existing=$(k get namespace "$namespace" --ignore-not-found -o name)
 if [[ -z $existing ]]; then
@@ -96,10 +103,16 @@ until k wait --for=condition=complete "$job" --timeout=5s 2>/dev/null; do
 done
 k logs "$job"
 
-k apply -f service.yaml
-apply_gateway
 secret=$(k get secret trade-secrets -o jsonpath='{.metadata.resourceVersion}')
 annotations="\"metadata\":{\"annotations\":{\"trade-secret-version\":\"$secret\"}}"
+if [[ $track == rollout ]]; then
+  render server "$(config_patch server "$config" "$annotations")" |
+    k patch --local -f - --type json --patch-file rollouts/server.patch.json -o yaml | k apply -f -
+  gc_configs
+  exit 0
+fi
+k apply -f service.yaml
+apply_gateway
 if [[ $track == canary ]]; then
   # canary 与 stable 共用 server.yaml，只改名称、副本数和 app 标签（选择器不重叠，见 service.yaml）。
   canary_labels='{"app":"trade-server-canary","track":"canary"}'

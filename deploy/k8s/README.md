@@ -122,6 +122,8 @@ scripts/canary.sh status
 
 ## 升级与回滚
 
+使用自动灰度的集群见 [Argo Rollouts Runbook](../../docs/runbooks/argo-rollouts.md)。
+
 首次安装之后，用 `scripts/upgrade.sh [IMAGE]` 升级、`scripts/rollback.sh` 回滚。两个脚本在 `deploy.sh` 外加了发布锁、发布记录（镜像 + 配置名与内容 + 迁移版本）和发布后对账 Job（`reconcile.yaml`）。回滚只回退镜像与配置，数据库迁移不回退。步骤、验证点和迁移兼容规则见 [Runbook：升级与回滚](../../docs/runbooks/rollback.md)。
 
 保留数据、暂停应用时执行 `kubectl -n reliable-trade scale deployment/server deployment/worker --replicas=0`。再次运行部署脚本恢复。删除命名空间会一并删除 Secret 和 PVC，可能导致实验数据永久丢失。
