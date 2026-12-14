@@ -54,6 +54,33 @@ Prometheus 按 ReplicaSet 哈希确认 stable/canary，即使重发同一应用�
 - `scripts/rollback.sh` 根据发布记录选择旧镜像和配置。可匹配到旧 ReplicaSet 时用 Argo `undo`；历史已回收时从记录重建配置并恢复镜像。显式回滚恢复指定版本并跳过公开灰度步骤。数据库迁移保留，server 可用后回退 worker 并对账。
 - 分析因缺样本暂停时，用 `status` 确认原因。回滚到上一条稳定发布记录，补足持续负载后重新发起灰度。`canary.sh promote` 只推进内部验证暂停点。
 
+## 持续交易下的故障演练
+
+在隔离集群使用模拟租户、商品和支付渠道，按[负载客户端](../../tests/load/README.md)创建测试数据。负载连到 Traefik 公开网关，建议以每秒 10 笔交易启动，给两轮发布预留约 45 分钟并准备超过 27,000 件库存。用阶段文件标记基线、故障灰度、回切、健康灰度和发布完成。晋升前先采集足一个 5 分钟的 stable 基线。
+
+把故障放进本次候选版本的配置。`TRADE_CONFIG_FILE` 指向独立的 ConfigMap 清单，发布脚本会给它生成新的不可变配置名，旧副本继续使用原配置。
+
+```bash
+mkdir -p tmp
+cp deploy/k8s/config.yaml tmp/argo-drill-config.yaml
+cat >> tmp/argo-drill-config.yaml <<'EOF'
+  RT_ORDER_DRILL_FAULT_MODE: "5xx"
+  RT_ORDER_DRILL_FAULT_PERCENT: "50"
+EOF
+TRADE_CONFIG_FILE="$PWD/tmp/argo-drill-config.yaml" scripts/upgrade.sh "$NEW_IMAGE"
+scripts/canary.sh status
+# 等待候选副本就绪并停在内部验证步骤
+scripts/canary.sh promote
+kubectl -n "$NAMESPACE" get analysisruns -w
+```
+
+- `5xx` 对抽中的新下单请求返回 `503 DRILL_UNAVAILABLE`。`amount` 模拟订单金额与明细相差 1 个最小货币单位，返回 `500 ORDER_AMOUNT_MISMATCH` 并回滚事务。`latency` 在开始写事务前增加 `RT_ORDER_DRILL_FAULT_DELAY` 指定的延迟，例如 `200ms`。每次选择一种模式，比例取 `1` 至 `100`，延迟只在 `latency` 模式设置。故障默认关闭，只允许 `local`、`dev`、`test` 环境启用。已提交订单的幂等重放照常返回。
+- 故障轮记录打开 5% 权重、AnalysisRun 失败、路由回到 stable 100% 和失败 ReplicaSet 缩为 0 的时间。保留 `kubectl -n "$NAMESPACE" get httproute server -o yaml` 和 `kubectl -n "$NAMESPACE" get rs -l app=trade-server` 的结果。回切由分析触发。观察到切回并完成缩容后，用 `scripts/rollback.sh --yes` 恢复原发布记录里的镜像与配置。
+- 健康轮通过 `scripts/upgrade.sh "$NEW_IMAGE"` 使用仓库的默认配置，观察 `5% → 20% → 50% → 100%` 四次分析成功。确认 Rollout Healthy 后执行 `scripts/upgrade.sh --finish`。
+- 停止负载后保存 `load summary` 中各阶段的交易成功率、HTTP 首次成功率与 P99，用 `load verify` 核对每笔交易，并以实验租户为范围运行对账，记录 `ERROR` 和 `WARN`。中止耗时按打开 5% 到路由恢复 stable 100% 计算，另记失败分析到回切和缩容的耗时。
+
 ## 验证记录
 
-2026-12-13 在隔离的 K3s `v1.35.11+k3s1`、Traefik `3.7.19`、Argo Rollouts `v1.11.0` 和 Gateway API 插件 `v0.18.0` 中验证。用缩短的观测窗口、返回版本的测试后端和可控的分析响应，实际观察到 `5% → 20% → 50% → 100%`，低样本信号停在 5%，失败信号生成 Failed AnalysisRun 并切回 stable。使用真实 CLI 跑通 JWT 内部预览、`promote`、`undo` 和 `--finish`，确认收尾更新 worker 并保存 Rollout 修订号。轻量演练单点抽样中，控制器和插件所在 Pod 约使用 `7m CPU / 47 MiB` 工作集。PromQL 使用真实 Prometheus `promtool` 独立验证。持续交易与业务对账将在 #49 演练。
+2026-12-13 在隔离的 K3s `v1.35.11+k3s1`、Traefik `3.7.19`、Argo Rollouts `v1.11.0` 和 Gateway API 插件 `v0.18.0` 中验证。用缩短的观测窗口、返回版本的测试后端和可控的分析响应，实际观察到 `5% → 20% → 50% → 100%`，低样本信号停在 5%，失败信号生成 Failed AnalysisRun 并切回 stable。使用真实 CLI 跑通 JWT 内部预览、`promote`、`undo` 和 `--finish`，确认收尾更新 worker 并保存 Rollout 修订号。轻量演练单点抽样中，控制器和插件所在 Pod 约使用 `7m CPU / 47 MiB` 工作集。PromQL 使用真实 Prometheus `promtool` 独立验证。
+
+后续使用真实交易负载和 Prometheus 指标跑通故障自动回切和健康晋升。分阶段成功率、P99、回切耗时及逐笔核对结果见[持续交易演练报告](../reports/2026-12-13-argo-canary-abort.md)。

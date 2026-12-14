@@ -142,6 +142,8 @@ jobs:
           python3 -m json.tool grafana/reliable-trade-canary.json >/dev/null
           kubectl kustomize . >/dev/null
           kubectl kustomize grafana >/dev/null
+      - name: Test release Deployment patch
+        run: bash scripts/test-release-patch.sh
       - name: vet
         run: go vet ./...
       - name: test (unit + integration)

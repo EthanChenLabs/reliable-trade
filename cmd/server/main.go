@@ -47,6 +47,9 @@ func run() error {
 	log := logger.New(os.Stdout, cfg.Log.Level, cfg.Log.Format,
 		"service", cfg.App.Name, "component", "server", "env", cfg.App.Env, "version", version)
 	slog.SetDefault(log)
+	if f := cfg.Order.DrillFault; f.Mode != "" {
+		log.Warn("order drill fault enabled", "mode", f.Mode, "percent", f.Percent, "delay", f.Delay)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

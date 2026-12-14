@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	randv2 "math/rand/v2"
 	"net/http"
 	"sort"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/EthanChenLabs/reliable-trade/internal/inventory"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/config"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/database"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/httpserver"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/idempotency"
@@ -51,6 +53,7 @@ type Service struct {
 	payTimeout time.Duration
 	now        func() time.Time
 	closer     PaymentCloser
+	drillFault config.OrderDrillFault
 }
 
 // NewService 创建 Service。
@@ -126,6 +129,24 @@ func (s *Service) Create(ctx context.Context, db *gorm.DB, in CreateInput) (View
 		return v, ok, err
 	}
 
+	var amountFault bool
+	if f := s.drillFault; f.Percent > 0 && randv2.IntN(100) < f.Percent {
+		switch f.Mode {
+		case "5xx":
+			return View{}, false, httpserver.NewError(http.StatusServiceUnavailable, "DRILL_UNAVAILABLE", "simulated order failure")
+		case "amount":
+			amountFault = true
+		case "latency":
+			timer := time.NewTimer(f.Delay)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return View{}, false, ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+
 	var view View
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		skus := make([]string, len(lines))
@@ -157,14 +178,22 @@ func (s *Service) Create(ctx context.Context, db *gorm.DB, in CreateInput) (View
 			UserID: in.UserID, Status: StatusPendingPayment, TotalAmount: total, Currency: currency,
 			ExpiresAt: now.Add(s.payTimeout), CreatedAt: now, UpdatedAt: now,
 		}
+		if amountFault {
+			o.TotalAmount++
+		}
 		if err := tx.Create(&o).Error; err != nil {
 			return err
 		}
 		items := make([]Item, len(lines))
+		var itemsTotal int64
 		for i, l := range lines {
 			p := products[l.SKU]
 			items[i] = Item{TenantID: uint64(tid), OrderID: o.ID, ProductID: p.ID, SKU: p.SKU,
 				UnitPrice: p.PriceAmount, Quantity: l.Quantity, LineAmount: p.PriceAmount * int64(l.Quantity)}
+			itemsTotal += items[i].LineAmount
+		}
+		if o.TotalAmount != itemsTotal {
+			return httpserver.NewError(http.StatusInternalServerError, "ORDER_AMOUNT_MISMATCH", "order total differs from item total")
 		}
 		if err := tx.Create(&items).Error; err != nil {
 			return err

@@ -231,7 +231,7 @@ rollout_image() {
 update_deployment() {
   local c=$1 image=$2 config=$3 cause=$4 secret patch
   secret=$(k get secret trade-secrets -o jsonpath='{.metadata.resourceVersion}')
-  patch=$(config_patch "$c" "$config" "\"metadata\":{\"annotations\":{\"trade-secret-version\":\"$secret\"}}")
+  patch=$(config_patch "$c" "$config" "\"metadata\":{\"annotations\":{\"trade-secret-version\":\"$secret\"}}" "$image")
   k patch "deployment/$c" --type strategic -p "$patch" >/dev/null
   k annotate "deployment/$c" --overwrite kubernetes.io/change-cause="$cause" >/dev/null
   k rollout status "deployment/$c" --timeout="${ROLLOUT_TIMEOUT:-300s}"
