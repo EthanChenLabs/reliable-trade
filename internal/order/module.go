@@ -26,7 +26,9 @@ type Module struct {
 
 // New 创建模块。
 func New(deps *app.Deps, inv *inventory.Service) *Module {
-	return &Module{deps: deps, svc: NewService(inv, deps.Config.Order.PayTimeout)}
+	svc := NewService(inv, deps.Config.Order.PayTimeout)
+	svc.drillFault = deps.Config.Order.DrillFault
+	return &Module{deps: deps, svc: svc}
 }
 
 // Name 返回模块名。

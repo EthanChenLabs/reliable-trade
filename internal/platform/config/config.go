@@ -95,9 +95,17 @@ type AuthConfig struct {
 
 type OrderConfig struct {
 	// PayTimeout 是下单后的支付截止时长（orders.expires_at = created_at + PayTimeout）。
-	PayTimeout         time.Duration `yaml:"pay_timeout"`
-	ExpiryScanInterval time.Duration `yaml:"expiry_scan_interval"`
-	ExpiryBatchSize    int           `yaml:"expiry_batch_size"`
+	PayTimeout         time.Duration   `yaml:"pay_timeout"`
+	ExpiryScanInterval time.Duration   `yaml:"expiry_scan_interval"`
+	ExpiryBatchSize    int             `yaml:"expiry_batch_size"`
+	DrillFault         OrderDrillFault `yaml:"drill_fault"`
+}
+
+// OrderDrillFault 按请求比例模拟新下单故障，零值表示关闭。
+type OrderDrillFault struct {
+	Mode    string        `yaml:"mode"` // 5xx / amount / latency
+	Percent int           `yaml:"percent"`
+	Delay   time.Duration `yaml:"delay"`
 }
 
 type PaymentConfig struct {
@@ -223,7 +231,35 @@ func (c Config) Validate() error {
 	if c.Order.ExpiryBatchSize <= 0 {
 		errs = append(errs, errors.New("order.expiry_batch_size must be positive"))
 	}
+	errs = append(errs, c.Order.DrillFault.validate(c.App.Env))
 	return errors.Join(errs...)
+}
+
+func (f OrderDrillFault) validate(env string) error {
+	if f == (OrderDrillFault{}) {
+		return nil
+	}
+	switch env {
+	case "local", "dev", "test":
+	default:
+		return errors.New("order.drill_fault is only available in local, dev or test")
+	}
+	if f.Percent < 1 || f.Percent > 100 {
+		return errors.New("order.drill_fault.percent must be between 1 and 100")
+	}
+	switch f.Mode {
+	case "5xx", "amount":
+		if f.Delay != 0 {
+			return errors.New("order.drill_fault.delay is only used in latency mode")
+		}
+	case "latency":
+		if f.Delay <= 0 {
+			return errors.New("order.drill_fault.delay must be positive in latency mode")
+		}
+	default:
+		return errors.New("order.drill_fault.mode must be 5xx, amount or latency")
+	}
+	return nil
 }
 
 type lookupFunc func(string) (string, bool)
@@ -295,6 +331,9 @@ func applyEnv(c *Config, lookup lookupFunc) error {
 	dur("RT_ORDER_PAY_TIMEOUT", &c.Order.PayTimeout)
 	dur("RT_ORDER_EXPIRY_SCAN_INTERVAL", &c.Order.ExpiryScanInterval)
 	num("RT_ORDER_EXPIRY_BATCH_SIZE", &c.Order.ExpiryBatchSize)
+	str("RT_ORDER_DRILL_FAULT_MODE", &c.Order.DrillFault.Mode)
+	num("RT_ORDER_DRILL_FAULT_PERCENT", &c.Order.DrillFault.Percent)
+	dur("RT_ORDER_DRILL_FAULT_DELAY", &c.Order.DrillFault.Delay)
 	str("RT_PAYMENT_MOCK_SECRET", &c.Payment.MockSecret)
 	str("RT_PAYMENT_MOCK_REFUND_RESULT", &c.Payment.MockRefundResult)
 

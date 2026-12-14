@@ -25,6 +25,37 @@ func TestMockRefundResult(t *testing.T) {
 	}
 }
 
+func TestOrderDrillFaultConfig(t *testing.T) {
+	t.Setenv("RT_APP_ENV", "test")
+	t.Setenv("RT_ORDER_DRILL_FAULT_MODE", "latency")
+	t.Setenv("RT_ORDER_DRILL_FAULT_PERCENT", "20")
+	t.Setenv("RT_ORDER_DRILL_FAULT_DELAY", "250ms")
+	cfg, err := Load("")
+	want := OrderDrillFault{Mode: "latency", Percent: 20, Delay: 250 * time.Millisecond}
+	if err != nil || cfg.Order.DrillFault != want {
+		t.Fatalf("drill fault = %+v, err = %v", cfg.Order.DrillFault, err)
+	}
+	for _, tc := range []struct {
+		name string
+		env  string
+		f    OrderDrillFault
+	}{
+		{"prod", "prod", want},
+		{"unknown env", "staging", want},
+		{"unknown mode", "test", OrderDrillFault{Mode: "unknown", Percent: 20}},
+		{"zero percent", "test", OrderDrillFault{Mode: "5xx"}},
+		{"over 100 percent", "test", OrderDrillFault{Mode: "amount", Percent: 101}},
+		{"zero delay", "test", OrderDrillFault{Mode: "latency", Percent: 20}},
+		{"unexpected delay", "test", OrderDrillFault{Mode: "5xx", Percent: 20, Delay: time.Second}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.f.validate(tc.env); err == nil {
+				t.Fatal("accepted invalid drill fault")
+			}
+		})
+	}
+}
+
 func TestLoadPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")

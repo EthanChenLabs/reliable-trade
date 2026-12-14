@@ -7,7 +7,7 @@
 #
 # 在目标版本的代码目录里运行（git switch --detach v0.2.1），因为清单与 config.yaml 取自当前目录。
 # IMAGE 默认与 deploy.sh 相同：当前提交有 v* 标签时用标签，否则用完整提交 SHA。
-# 环境变量：KUBE_CONTEXT、NAMESPACE（同 deploy.sh）；NOTE 写入发布记录；
+# 环境变量：KUBE_CONTEXT、NAMESPACE、TRADE_CONFIG_FILE 同 deploy.sh。NOTE 写入发布记录。
 #           SKIP_RECONCILE=1 跳过发布后对账；RECONCILE_IMAGE 指定对账所用镜像（默认为新镜像）。
 # 退出码：0 成功；1 前置检查或发布失败；2 发布完成但对账发现 ERROR（按 Runbook 判断是否回滚）。
 # 详见 docs/runbooks/rollback.md。
