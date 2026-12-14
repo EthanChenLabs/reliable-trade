@@ -47,11 +47,14 @@ deployed_config() {
 
 rollout_exists() { k get rollout/server -o name >/dev/null 2>&1; }
 
-# Pod 模板补丁：把容器 CONTAINER 的 envFrom 指向配置 NAME。可在 EXTRA 里追加 template 级别的其他字段。
+# config_patch CONTAINER NAME [EXTRA [IMAGE]]：在同一个 Pod 模板补丁里更新配置和可选的镜像。
 config_patch() {
-  local container=$1 name=$2 extra=${3:-}
-  printf '{"spec":{"template":{%s"spec":{"containers":[{"name":"%s","envFrom":[{"configMapRef":{"name":"%s"}}]}]}}}}' \
-    "${extra:+$extra,}" "$container" "$name"
+  local container=$1 name=$2 extra=${3:-} image=${4:-} image_field=""
+  if [[ -n $image ]]; then
+    printf -v image_field '"image":"%s",' "$image"
+  fi
+  printf '{"spec":{"template":{%s"spec":{"containers":[{"name":"%s",%s"envFrom":[{"configMapRef":{"name":"%s"}}]}]}}}}' \
+    "${extra:+$extra,}" "$container" "$image_field" "$name"
 }
 
 # 回收配置：保留 Deployment、ReplicaSet（含 rollout undo 可回到的旧版本）、未结束的 Job 和发布记录引用的配置，

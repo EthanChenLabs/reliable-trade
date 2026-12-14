@@ -50,6 +50,11 @@ order:
   pay_timeout: 15m         # 下单后支付截止时长
   expiry_scan_interval: 10s # worker 每轮关单扫描结束后的等待时间
   expiry_batch_size: 100    # 单批扫描上限，每单独立事务
+  # 仅用于 local / dev / test 灰度演练，省略即关闭。
+  # drill_fault:
+  #   mode: latency          # 5xx / amount / latency
+  #   percent: 20            # 按新下单请求抽样，1–100
+  #   delay: 200ms           # 仅 latency 模式填写
 
 payment:
   mock_refund_result: SUCCESS # 设为 FAILED 可演练失败重试

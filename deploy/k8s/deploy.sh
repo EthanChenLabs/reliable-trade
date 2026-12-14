@@ -4,7 +4,14 @@
 #   TRACK=canary：迁移 → 把 server.yaml 渲染为 server-canary（CANARY_REPLICAS 个副本）并等待就绪，不动 stable 与 worker，
 #                 也不改网关权重；由 scripts/canary.sh start 调用。
 #   TRACK=rollout：跑迁移后更新已经启用的 Argo Rollout，worker 由 upgrade.sh --finish 更新。
+#   TRADE_CONFIG_FILE：指定版本化应用配置的清单，默认使用 deploy/k8s/config.yaml。
 set -euo pipefail
+config_file=${TRADE_CONFIG_FILE:-$(dirname "$0")/config.yaml}
+[[ $config_file == /* ]] || config_file="$PWD/$config_file"
+if [[ ! -r $config_file ]]; then
+  printf '无法读取应用配置清单 %s\n' "$config_file" >&2
+  exit 1
+fi
 cd "$(dirname "$0")"
 context=${KUBE_CONTEXT:-$(kubectl config current-context)}
 namespace=${NAMESPACE:-reliable-trade}
@@ -68,7 +75,7 @@ done
 # 配置按内容命名（trade-config-<hash>，见 scripts/lib/config.sh）。新建一份不可变 ConfigMap 不影响运行中的 Pod，
 # 旧 ReplicaSet 继续引用旧配置；迁移 Job 先用新配置启动一次，配置无法通过校验时在改动应用之前失败。
 config_tmp=$(mktemp)
-config_env_of_file config.yaml >"$config_tmp"
+config_env_of_file "$config_file" >"$config_tmp"
 config=$(ensure_config "$config_tmp")
 rm -f "$config_tmp"
 echo "配置 $config"
