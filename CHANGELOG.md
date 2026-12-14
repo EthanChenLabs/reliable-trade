@@ -4,11 +4,14 @@
 
 ## [Unreleased]
 
+## [0.3.0]
+
+V0.3 增加网关灰度分流、Prometheus 指标与 Argo Rollouts 自动推进和中止。演练和升级说明见 [v0.3.0 发布说明](docs/releases/v0.3.0.md)。
+
 ### 新增
 
 - 可启用 Argo Rollouts 接管 server。内部租户验证后按 Prometheus 指标自动推进 `5% → 20% → 50% → 100%`，异常中止时由 Gateway API 切回 stable（#48）。
 - 实验环境可按比例向新下单请求注入 5xx、金额异常或延迟，用于持续交易下的灰度中止演练（#49）。
-- 灰度收尾和回滚会在同一个 Pod 模板补丁里更新 Deployment 的镜像和配置，确保 worker 切换到目标版本（#49）。
 - 按租户固定分流：`scripts/canary.sh tenant allowlist` / `tenant hash` 通过租户路由代理验证 JWT，再按租户 ID 选择 stable 或 canary。中止会将白名单和哈希流量一并切回 stable（#46，ADR 0006）。
 - 网关按权重分流 stable / canary：入口改用 Gateway API（`Gateway trade-gateway` + `HTTPRoute server`），K3s 上由自带 Traefik 实现（`deploy/k8s/gateway/k3s-traefik-gateway-api.yaml` 一次性启用），选型见 ADR 0005。新增 `server-stable`、`server-canary` 两组 Service；`TRACK=canary deploy.sh` 部署与 stable 共用清单的 `server-canary`；`scripts/canary.sh start|weight|status|abort|promote` 手动调整权重、中止和晋升，stable 保持原副本数。`rollback.sh` 第一步先把灰度流量切回 stable。演练报告见 `docs/reports/2026-12-13-gateway-canary-weights.md`（#45）。
 - Prometheus 指标：server 在独立端口 `:9090/metrics`（`RT_METRICS_ADDR`）导出，worker 在 `-health-addr` 探针端口导出。包含 HTTP 请求数 / 延迟直方图 / 状态码（按路由模板），下单结果、支付与退款回调结果、超时关单数量与积压、退款执行结果，MySQL 连接池、锁冲突（503 BUSY）、RabbitMQ 连接状态；所有 `rt_*` 指标带 `version` 标签。清单见 `docs/architecture/metrics.md`（#42）。
@@ -16,8 +19,14 @@
 
 ### 变更
 
+- 灰度期间 worker 保持稳定版本，server 晋升后再更新 worker。隔离环境验证了新旧版本的双向支付和退款回调、重投以及 worker 交接（#47）。见[共存演练](docs/reports/2026-12-13-version-coexistence.md)。
+- 镜像发布工作流支持 `v0.3.x` 标签，使用标签原名推送 GHCR（#50）。
 - 数据库连接类错误（拒绝连接、连接中断、`driver.ErrBadConn`、连接数已满 1040、服务端关闭、wait_timeout 断开 4031、超时等）不再返回 500 `INTERNAL`，改为 503 `DB_UNAVAILABLE` + `Retry-After: 2`，与锁冲突的 503 `BUSY` 区分；新增指标 `rt_db_unavailable_total{route}`。事务中途断连由服务端回滚，客户端用同一个 Idempotency-Key 重试只会得到一笔订单（集成测试覆盖断库与事务中途断连）（#43）。
 - 版本化 ConfigMap：`deploy/k8s/config.yaml` 的内容存为不可变 ConfigMap `trade-config-<hash>`，server、worker、迁移 Job 和演示 Job 引用具体名称，不再改写共享的 `trade-config`。发布失败时旧副本重启仍加载旧配置；配置校验错误在迁移 Job 这一步拦下，不改动应用。`upgrade.sh` / `rollback.sh` 和发布记录随之调整：回滚把 Pod 模板切回旧配置名（已回收时按记录重建），`kubectl rollout undo` 也会回到旧配置。发布成功后回收未被 Deployment、ReplicaSet、未结束的 Job 和发布记录引用的配置，另保留最新 5 份（`CONFIGS_KEEP`）；旧的共享 `trade-config` 在无人引用后自动删除（#41）。
+
+### 修复
+
+- 灰度收尾和回滚会在同一个 Pod 模板补丁里更新 Deployment 的镜像和配置，确保 worker 切换到目标版本（#49）。
 
 ## [0.2.1] - 2026-12-13
 
@@ -78,6 +87,7 @@ V0.2 里程碑收尾版本，计划作为仓库首次公开时的版本。镜像
 - RabbitMQ 重启或网络中断后 server / worker 不会重连，`/readyz` 一直报 rabbitmq 失败直到手动重启进程：`mq.Conn` 改为后台监控连接并按指数退避（带抖动，`rabbitmq.reconnect_min` / `reconnect_max`，默认 500ms / 30s）自动重连，恢复后 `/readyz` 自动转为就绪；新增 `Consume`（断线后自动重建 channel 并重新声明、订阅）与 `Publish`（channel 失效自动重开），供后续消费者 / 发布者使用。测试通过可切断的 TCP 代理模拟 broker 宕机与恢复，CI 增加 RabbitMQ 服务。MySQL（database/sql 连接池）与 Redis（go-redis 连接池）本身会重建连接，已用真实重启验证无需改动
 - 取消订单与并发下单在库存预占表上死锁（混合负载测试复现）：释放 / 确认预占改为只按主键加锁，不再对 `(tenant_id, order_id)` 二级索引加 next-key 锁
 
-[Unreleased]: https://github.com/EthanChenLabs/reliable-trade/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/EthanChenLabs/reliable-trade/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/EthanChenLabs/reliable-trade/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/EthanChenLabs/reliable-trade/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/EthanChenLabs/reliable-trade/releases/tag/v0.2.0
