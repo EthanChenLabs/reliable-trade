@@ -3,7 +3,7 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ['v0.2.[0-9]', 'v0.2.[1-9][0-9]+']
+    tags: ['v0.[23].[0-9]', 'v0.[23].[1-9][0-9]+']
   pull_request:
 
 permissions:

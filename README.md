@@ -1,6 +1,6 @@
 # reliable-trade
 
-一个用 Go 和 Kubernetes 演练交易可靠性的 V0.x 实验项目。它用模拟电商订单贯穿下单、预占库存、支付、取消、超时关单和退款，再用对账核对订单、支付、库存与状态日志。部署演练覆盖健康探针、优雅退出、持续交易下的滚动升级和回滚。
+一个用 Go 和 Kubernetes 演练交易可靠性的 V0.x 实验项目。它用模拟电商订单贯穿下单、预占库存、支付、取消、超时关单和退款，再用对账核对订单、支付、库存与状态日志。部署演练覆盖持续交易下的滚动升级、双版本灰度、指标驱动的自动中止和回滚。
 
 适合在本地学习事务边界、幂等、租户隔离和发布验证。所有交易均使用虚构数据与模拟支付渠道。当前范围和验证条件见[已知限制](#已知限制)。
 
@@ -10,19 +10,24 @@ server 和 worker 从同一镜像启动，分别处理 HTTP 请求和后台任�
 
 ```mermaid
 flowchart LR
-    subgraph lab["Docker Compose 或单节点 K3s"]
-        entry["Compose HTTP 端口 / K8s Service"] --> server["server · HTTP API"]
-        server --- modules["用户 · 订单 · 支付 · 库存"]
-        modules --> mysql[("MySQL · 交易数据")]
+    client["客户端 / 模拟支付回调"] --> gateway
+    subgraph lab["单节点 K3s 灰度实验"]
+        gateway["Traefik · Gateway API"] --> stable["stable server · HTTP API"]
+        gateway --> canary["canary server · HTTP API"]
+        stable --> mysql[("MySQL · 交易数据")]
+        canary --> mysql
         worker["worker · 超时关单 / 模拟退款"] --> mysql
-        server --> redis[("Redis")]
-        server --> mq["RabbitMQ"]
-        worker --> redis
-        worker --> mq
+        stable --> middleware["Redis / RabbitMQ"]
+        canary --> middleware
+        worker --> middleware
+        prometheus["Prometheus"] -. 抓取指标 .-> stable
+        prometheus -.-> canary
+        prometheus -.-> worker
+        argo["Argo Rollouts · 可选"] -. 查询指标 .-> prometheus
+        argo -. 管理公开权重 .-> gateway
         migrate["migrate · 发布前迁移"] --> mysql
         reconcile["reconcile · 交易一致性检查"] --> mysql
     end
-    client["客户端 / 模拟支付回调"] --> entry
 ```
 
 ### 从代码到部署
@@ -32,13 +37,15 @@ flowchart LR
     src["main 提交 / 版本标签"] --> ci["GitHub Actions · 测试、构建、扫描"]
     ci --> registry["GHCR · SHA 或 SemVer 标签"]
     registry --> migrate["K3s · 迁移 Job"]
-    migrate --> rollout["滚动更新 server 和 worker"]
-    rollout --> audit["发布后对账 Job"]
+    migrate --> rollout["server 滚动更新或灰度"]
+    rollout --> worker["晋升后更新 worker"]
+    worker --> audit["发布后对账 Job"]
+    rollout -->|灰度分析失败| stable["自动切回 stable"]
     rollout --> rollback["手动回滚镜像与配置"]
     rollback --> audit
 ```
 
-PR 会构建和扫描镜像。推送到 `main` 时按完整 Git SHA 发布，`v0.2.x` 标签按原版本号发布。可用发布任务 Summary 中的镜像摘要固定部署版本，用 `/healthz` 或 worker 启动日志核对版本。发布后对账会核验已提交交易，回滚时数据库迁移保留。见 [CI 工作流](.github/workflows/ci.yml)、[升级与回滚手册](docs/runbooks/rollback.md)和 [K3s 演练实测](docs/reports/2026-12-13-sustained-trade-release.md)。
+包含代码或配置变更的 PR 会构建和扫描镜像。此类改动推送到 `main` 后按完整 Git SHA 发布镜像，`v0.2.x` 和 `v0.3.x` 标签按原版本号发布。可用发布任务 Summary 中的镜像摘要固定部署版本，用 `/healthz` 或 worker 启动日志核对版本。发布后对账会核验已提交交易，回滚时保留数据库迁移。见 [CI 工作流](.github/workflows/ci.yml)、[升级与回滚手册](docs/runbooks/rollback.md)和[自动灰度演练](docs/reports/2026-12-13-argo-canary-abort.md)。
 
 ## 快速开始
 
@@ -100,29 +107,32 @@ go run ./cmd/reconcile -since 1h -dry-run
 
 ### 部署到单节点 K3s
 
-需要 Linux amd64 节点、Kubernetes 1.35+、默认 StorageClass 和集群 DNS。确认 kubectl 指向实验集群。首次部署可选 GHCR 已发布镜像或本地构建后导入的镜像。使用私有 GHCR 包时，先配置命名空间的 `ghcr` 拉取凭据。详见 [K3s 部署说明](deploy/k8s/README.md)。
+需要 Linux amd64 节点、Kubernetes 1.35+、默认 StorageClass 和集群 DNS。确认 `kubectl` 指向实验集群。用 GHCR 镜像部署前，按手册配置 `reliable-trade` 命名空间的 `ghcr` 拉取凭据。v0.3.0 镜像发布后可以执行以下命令，也可在发布前构建并导入本地镜像。详见 [K3s 部署说明](deploy/k8s/README.md)。
 
 ```bash
-# 完成 GHCR 拉取凭据配置后，使用已发布的版本首次安装
-IMAGE=ghcr.io/ethanchenlabs/reliable-trade:v0.2.0 bash deploy/k8s/deploy.sh
+kubectl apply -f deploy/k8s/gateway/k3s-traefik-gateway-api.yaml
+kubectl wait --for=create gatewayclass/traefik --timeout=180s
+kubectl wait --for=condition=Accepted gatewayclass/traefik --timeout=180s
+IMAGE=ghcr.io/ethanchenlabs/reliable-trade:v0.3.0 bash deploy/k8s/deploy.sh
 kubectl -n reliable-trade get deploy,sts,pod,job,pvc
-kubectl -n reliable-trade port-forward service/server 18080:8080
+kubectl -n reliable-trade get httproute server
+kubectl -n kube-system port-forward service/traefik 18080:80
 ```
 
-另开终端访问 `http://127.0.0.1:18080/healthz` 和 `/readyz`。首次安装完成后，用发布脚本升级或回滚。具体前置条件和对账步骤见[升级与回滚手册](docs/runbooks/rollback.md)。
+另开终端经 `http://127.0.0.1:18080/healthz` 核对版本，并用 `/readyz` 检查依赖。网关初始把全部请求发给 stable。要手动分流，使用 `scripts/canary.sh`。要观察指标，运行 `kubectl apply -k deploy/k8s/observability`。需要自动推进和中止时，再安装 Argo Rollouts 并启用 server Rollout。见[网关与手动灰度](deploy/k8s/README.md#网关与-canary)、[Prometheus 手册](docs/runbooks/prometheus.md)和 [Argo Rollouts 手册](docs/runbooks/argo-rollouts.md)。
 
 ## 已知限制
 
-- 单节点 K3s、单副本 MySQL、Redis 和 RabbitMQ 都存在单点故障。已提交的演练报告覆盖本地故障和发布场景，生产容量与可用性尚未验证。
+- 单节点 K3s、单副本 MySQL、Redis 和 RabbitMQ 都存在单点故障。演练报告覆盖单节点实验环境的故障和发布场景。
 - 支付和退款使用模拟渠道，退款仅支持全额。示例配置、演示密钥和数据只用于实验环境。
 - 多租户使用同库共享表。JWT、租户条件和集成测试用于校验访问隔离，当前部署共用数据库和中间件。
-- 发布策略为滚动更新、手动回滚，以及网关按权重手动分流的 stable / canary 灰度（`scripts/canary.sh`，见 [deploy/k8s](deploy/k8s/README.md#网关与-canary)）。按租户固定分流、指标驱动的自动中止和更多可观测性见[路线图](docs/reliable-trade-plan.md)。
+- 自动灰度依赖 Traefik Gateway API、Argo Rollouts 及其 Gateway API 插件、Prometheus 和足量的交易样本。样本不足或缺少 stable 基线时会暂停，worker 在 server 晋升前保持稳定版本。见[分析与止损](docs/runbooks/argo-rollouts.md#分析与止损)。
 
 ## 文档与贡献
 
 - 业务与设计：[状态机](docs/architecture/state-machines.md)、[数据模型与 ER 图](docs/architecture/data-model.md)、[对账规则](docs/architecture/reconciliation.md)、[架构决策](docs/adr/README.md)
 - 实验操作：[本地开发与交易联调](docs/runbooks/local-development.md)、[K3s 部署](deploy/k8s/README.md)、[持续下单负载客户端](tests/load/README.md)
-- 项目进度：[V0.2 里程碑](https://github.com/EthanChenLabs/reliable-trade/milestone/1)、[路线图](docs/reliable-trade-plan.md)、[更新日志](CHANGELOG.md)
+- 项目进度：[V0.3 里程碑](https://github.com/EthanChenLabs/reliable-trade/milestone/2)、[v0.3.0 发布说明](docs/releases/v0.3.0.md)、[路线图](docs/reliable-trade-plan.md)、[更新日志](CHANGELOG.md)
 - 参与方式：[贡献指南](CONTRIBUTING.md)。从最新 `main` 创建分支，完成测试后通过 PR 提交。
 
 本项目采用 [MIT 许可证](LICENSE)。
