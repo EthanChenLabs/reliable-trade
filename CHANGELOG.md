@@ -6,6 +6,9 @@
 
 ### 新增
 
+- V0.5 故障注入套件与统一恢复总览：新增 `tests/chaos/`（可复用 TCP 故障代理支持正常/断连/黑洞/延迟模式，覆盖持续交易下 Redis 黑洞 + RabbitMQ 断连 + MySQL 瞬断三重复合故障自愈与双副本高可用摘流切换）；新增 [故障分诊与恢复总览](docs/runbooks/incident-recovery.md)与[复合故障演练报告](docs/reports/2026-12-20-chaos-fault-injection.md)。
+- V0.5 压测与容量评估：`tests/load` 支持多 SKU 轮询、P50/P95/P99/Max 延迟、达成 TPS、HTTP 状态码分布与独立连接池；完成四档实测与 4 核 8G 容量评估，见 [压测与容量评估报告](docs/reports/2026-12-20-load-capacity-report.md)（#67）。
+- V0.5 MySQL 逻辑备份与 Binlog PITR：Compose 与 K3s 清单显式启用 `ROW` Binlog、7 天过期与 UTC 时区；新增 `scripts/mysql-backup.sh` 与 `scripts/mysql-pitr-restore.sh`（支持按时间点与按精确位点恢复），见 [PITR 手册](docs/runbooks/mysql-backup-pitr.md)与[演练报告](docs/reports/2026-12-20-mysql-backup-pitr.md)（#66）。
 - Outbox 与 RabbitMQ 业务消息可靠投递（#62）：新增纯 Expand 迁移 `000009_outbox_mq`（`outbox_events`、`mq_consumed_events`、`order_notifications`）；支付成功与退款申请同事务写入 Outbox，`mq.Conn.PublishConfirm` 启用 Publisher Confirm；定义统一消息信封与向后/向前兼容策略，消费端在单事务内写入 `(consumer, event_id)` 去重记录与业务副作用并在提交后手动 ACK；临时失败走独立延迟重试队列，不兼容版本与重试耗尽隔离至死信队列并支持 `devtool mq-replay` 安全查看与重放；导出 `rt_outbox_*`、`rt_mq_consumed_total` 指标与 `RTMQDeadLetters` 告警。详见 [Outbox/MQ 手册](docs/runbooks/outbox-mq.md)与[演练报告](docs/reports/2026-12-20-outbox-mq.md)。
 - Redis 熔断降级与自动恢复：`internal/platform/cache` 新增带短超时与熔断器的客户端，Redis 启动不可用时不阻塞进程启动；`/readyz` 支持可选依赖检查（`AddOptional`），Redis 故障时保持 HTTP `200`（`status="degraded"`）不触发摘流；接入库存只读查询缓存（`GET /api/v1/inventories/:sku`）与认证分布式限流（`/v1/auth/*`、`/api/v1/auth/*`），故障时自动降级直连 MySQL / 单实例本地限流，恢复后自动切回；导出 `rt_redis_*` 指标并新增 warning 告警 `RTRedisDegraded`。详见 [Redis 恢复手册](docs/runbooks/redis-recovery.md)与[演练报告](docs/reports/2026-12-20-redis-degradation.md)。
 
