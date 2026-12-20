@@ -4,8 +4,13 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
+V0.5.0 整合 V0.4 与 V0.5 全部可靠性工程交付与英文文档，详见 [v0.5.0 发布说明](docs/releases/v0.5.0.md)。
+
 ### 新增
 
+- 中英文 README：新增英文 [README.en.md](README.en.md) 与顶部双语导航，更新 CI 发布标签规则支持 `v0.2.x`–`v0.9.x`。
 - V0.5 故障注入套件与统一恢复总览：新增 `tests/chaos/`（可复用 TCP 故障代理支持正常/断连/黑洞/延迟模式，覆盖持续交易下 Redis 黑洞 + RabbitMQ 断连 + MySQL 瞬断三重复合故障自愈与双副本高可用摘流切换）；新增 [故障分诊与恢复总览](docs/runbooks/incident-recovery.md)与[复合故障演练报告](docs/reports/2026-12-20-chaos-fault-injection.md)。
 - V0.5 压测与容量评估：`tests/load` 支持多 SKU 轮询、P50/P95/P99/Max 延迟、达成 TPS、HTTP 状态码分布与独立连接池；完成四档实测与 4 核 8G 容量评估，见 [压测与容量评估报告](docs/reports/2026-12-20-load-capacity-report.md)（#67）。
 - V0.5 MySQL 逻辑备份与 Binlog PITR：Compose 与 K3s 清单显式启用 `ROW` Binlog、7 天过期与 UTC 时区；新增 `scripts/mysql-backup.sh` 与 `scripts/mysql-pitr-restore.sh`（支持按时间点与按精确位点恢复），见 [PITR 手册](docs/runbooks/mysql-backup-pitr.md)与[演练报告](docs/reports/2026-12-20-mysql-backup-pitr.md)（#66）。
