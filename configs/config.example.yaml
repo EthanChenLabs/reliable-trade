@@ -33,6 +33,12 @@ mysql:
 redis:
   addr: "127.0.0.1:6379"
   db: 0
+  dial_timeout: 500ms        # 单次建连超时，避免网络黑洞拖慢请求
+  read_timeout: 200ms        # 单次读超时
+  write_timeout: 200ms       # 单次写超时
+  failure_threshold: 3       # 连续失败次数达到阈值后打开熔断器进入降级
+  cooldown: 10s              # 熔断快速失败窗口，到期后放行单次半开探测
+  stock_cache_ttl: 5s        # 库存只读查询缓存有效期（0 表示关闭）
 
 rabbitmq:
   url: "amqp://rt:rt@127.0.0.1:5672/"

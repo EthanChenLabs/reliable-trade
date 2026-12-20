@@ -46,6 +46,11 @@ server 收到 SIGTERM 后，指标端口在业务服务完全退出后才关闭�
 | `rt_db_lock_conflicts_total` | counter | `route` | 锁等待超时（1205）或死锁（1213）导致返回 503 `BUSY` 的次数 |
 | `rt_db_unavailable_total` | counter | `route` | 数据库连接类错误（拒绝连接、连接中断、连接数已满、超时等）导致返回 503 `DB_UNAVAILABLE` 的次数 |
 | `go_sql_*` | 多种 | `db_name="mysql"` | 连接池：`go_sql_open_connections`、`go_sql_in_use_connections`、`go_sql_idle_connections`、`go_sql_max_open_connections`、`go_sql_wait_count_total`、`go_sql_wait_duration_seconds_total` 等 |
+| `rt_redis_available` | gauge | | Redis 熔断器是否处于正常态（1 正常，0 降级态） |
+| `rt_redis_degradations_total` | counter | | Redis 熔断器打开进入降级态的次数 |
+| `rt_redis_recoveries_total` | counter | | Redis 从降级态自动恢复到正常的次数 |
+| `rt_redis_operations_total` | counter | `feature` `result` | Redis 业务操作结果。`feature`：`inventory_stock` / `auth_rate_limit`；`result`：`hit`、`miss`、`ok`、`fallback` |
+| `rt_redis_fallback_total` | counter | `feature` `reason` | 触发本地 / MySQL 降级路径的次数。`reason`：`circuit_open`（熔断快速失败）/ `error`（超时或服务端错误） |
 | `rt_rabbitmq_connected` | gauge | | RabbitMQ 连接可用为 1，断线重连中为 0 |
 | `rt_rabbitmq_reconnects_total` | counter | | 断线后重连成功次数 |
 
@@ -76,4 +81,8 @@ sum(rate(rt_order_create_total{version="$v",result="success"}[5m]))
 sum(rate(rt_db_lock_conflicts_total{version="$v"}[5m]))
 sum(rate(rt_db_unavailable_total{version="$v"}[5m]))
 sum(rate(go_sql_wait_count_total{db_name="mysql"}[5m]))
+
+# Redis 可用状态与降级回源速率
+rt_redis_available{component="server"}
+sum by (feature, reason) (rate(rt_redis_fallback_total[5m]))
 ```

@@ -93,18 +93,39 @@ var (
 		Namespace: Namespace, Subsystem: "db", Name: "unavailable_total",
 		Help: "数据库连接类错误导致返回 503 DB_UNAVAILABLE 的次数，按路由模板。",
 	}, []string{"route"})
+
+	// RedisOperations 记录使用 Redis 的业务功能结果。
+	// feature：inventory_stock / auth_rate_limit；result：hit / miss / ok / fallback。
+	RedisOperations = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: Namespace, Subsystem: "redis", Name: "operations_total",
+		Help: "Redis 业务操作结果，按 feature 与 result。",
+	}, []string{"feature", "result"})
+
+	// RedisFallbacks 记录触发 Redis 降级的次数。
+	// feature：inventory_stock / auth_rate_limit；reason：circuit_open / error。
+	RedisFallbacks = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: Namespace, Subsystem: "redis", Name: "fallback_total",
+		Help: "Redis 不可用或熔断打开时走本地 / MySQL 降级路径的次数。",
+	}, []string{"feature", "reason"})
 )
 
 var all = []prometheus.Collector{
 	HTTPRequests, HTTPDuration, HTTPInFlight,
 	OrderCreate, PaymentCallbacks, OrderExpiryClosed, OrderExpiryFailures, OrderExpiryBacklog, RefundExecutions,
-	DBLockConflicts, DBUnavailable,
+	DBLockConflicts, DBUnavailable, RedisOperations, RedisFallbacks,
 }
 
 // MQState 是 RabbitMQ 连接状态的来源（*mq.Conn 实现）。
 type MQState interface {
 	Connected() bool
 	Reconnects() uint64
+}
+
+// RedisState 是 Redis 熔断与降级状态的来源（*cache.Client 实现）。
+type RedisState interface {
+	Available() bool
+	Degradations() uint64
+	Recoveries() uint64
 }
 
 // Registry 包含进程的全部指标。
@@ -159,6 +180,29 @@ func (r *Registry) RegisterMQ(s MQState) {
 			Namespace: Namespace, Subsystem: "rabbitmq", Name: "reconnects_total",
 			Help: "RabbitMQ 断线后重连成功的次数。",
 		}, func() float64 { return float64(s.Reconnects()) }),
+	)
+}
+
+// RegisterRedis 导出 Redis 可用状态、熔断降级次数与恢复次数。
+func (r *Registry) RegisterRedis(s RedisState) {
+	r.wr.MustRegister(
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Namespace: Namespace, Subsystem: "redis", Name: "available",
+			Help: "Redis 当前是否可用（1 正常，0 处于降级态）。",
+		}, func() float64 {
+			if s.Available() {
+				return 1
+			}
+			return 0
+		}),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Namespace: Namespace, Subsystem: "redis", Name: "degradations_total",
+			Help: "Redis 熔断器打开进入降级态的次数。",
+		}, func() float64 { return float64(s.Degradations()) }),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Namespace: Namespace, Subsystem: "redis", Name: "recoveries_total",
+			Help: "Redis 从降级态恢复到正常的次数。",
+		}, func() float64 { return float64(s.Recoveries()) }),
 	)
 }
 

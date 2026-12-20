@@ -78,6 +78,16 @@ type RedisConfig struct {
 	Addr     string `yaml:"addr"`
 	Password string `yaml:"password"`
 	DB       int    `yaml:"db"`
+	// DialTimeout / ReadTimeout / WriteTimeout 控制单次 Redis 操作上限，避免网络黑洞拖慢交易请求。
+	DialTimeout  time.Duration `yaml:"dial_timeout"`
+	ReadTimeout  time.Duration `yaml:"read_timeout"`
+	WriteTimeout time.Duration `yaml:"write_timeout"`
+	// FailureThreshold 是连续失败多少次后打开熔断器进入降级态。
+	FailureThreshold int `yaml:"failure_threshold"`
+	// Cooldown 是熔断打开后的快速失败窗口；到期后放行单个半开探测请求检查恢复。
+	Cooldown time.Duration `yaml:"cooldown"`
+	// StockCacheTTL 是库存只读查询（GET /api/v1/inventories/:sku）的缓存有效期；0 表示关闭缓存。
+	StockCacheTTL time.Duration `yaml:"stock_cache_ttl"`
 }
 
 type RabbitMQConfig struct {
@@ -143,7 +153,15 @@ func Default() Config {
 			SessionWaitTimeout: 20 * time.Second,
 			LockWaitTimeout:    5 * time.Second,
 		},
-		Redis:    RedisConfig{Addr: "127.0.0.1:6379"},
+		Redis: RedisConfig{
+			Addr:             "127.0.0.1:6379",
+			DialTimeout:      500 * time.Millisecond,
+			ReadTimeout:      200 * time.Millisecond,
+			WriteTimeout:     200 * time.Millisecond,
+			FailureThreshold: 3,
+			Cooldown:         10 * time.Second,
+			StockCacheTTL:    5 * time.Second,
+		},
 		RabbitMQ: RabbitMQConfig{URL: "amqp://rt:rt@127.0.0.1:5672/", ReconnectMin: 500 * time.Millisecond, ReconnectMax: 30 * time.Second},
 		Auth:     AuthConfig{JWTSecret: DevJWTSecret, TokenTTL: time.Hour},
 		Order:    OrderConfig{PayTimeout: 15 * time.Minute, ExpiryScanInterval: 10 * time.Second, ExpiryBatchSize: 100},
@@ -218,6 +236,24 @@ func (c Config) Validate() error {
 		if c.Payment.MockSecret == DevMockSecret {
 			errs = append(errs, errors.New("payment.mock_secret must not use the local default in prod"))
 		}
+	}
+	if c.Redis.DialTimeout <= 0 {
+		errs = append(errs, errors.New("redis.dial_timeout must be positive"))
+	}
+	if c.Redis.ReadTimeout <= 0 {
+		errs = append(errs, errors.New("redis.read_timeout must be positive"))
+	}
+	if c.Redis.WriteTimeout <= 0 {
+		errs = append(errs, errors.New("redis.write_timeout must be positive"))
+	}
+	if c.Redis.FailureThreshold < 1 {
+		errs = append(errs, errors.New("redis.failure_threshold must be at least 1"))
+	}
+	if c.Redis.Cooldown <= 0 {
+		errs = append(errs, errors.New("redis.cooldown must be positive"))
+	}
+	if c.Redis.StockCacheTTL < 0 {
+		errs = append(errs, errors.New("redis.stock_cache_ttl must not be negative"))
 	}
 	if c.RabbitMQ.ReconnectMin <= 0 || c.RabbitMQ.ReconnectMax < c.RabbitMQ.ReconnectMin {
 		errs = append(errs, errors.New("rabbitmq.reconnect_min must be positive and not greater than rabbitmq.reconnect_max"))
@@ -321,6 +357,12 @@ func applyEnv(c *Config, lookup lookupFunc) error {
 	str("RT_REDIS_ADDR", &c.Redis.Addr)
 	str("RT_REDIS_PASSWORD", &c.Redis.Password)
 	num("RT_REDIS_DB", &c.Redis.DB)
+	dur("RT_REDIS_DIAL_TIMEOUT", &c.Redis.DialTimeout)
+	dur("RT_REDIS_READ_TIMEOUT", &c.Redis.ReadTimeout)
+	dur("RT_REDIS_WRITE_TIMEOUT", &c.Redis.WriteTimeout)
+	num("RT_REDIS_FAILURE_THRESHOLD", &c.Redis.FailureThreshold)
+	dur("RT_REDIS_COOLDOWN", &c.Redis.Cooldown)
+	dur("RT_REDIS_STOCK_CACHE_TTL", &c.Redis.StockCacheTTL)
 
 	str("RT_RABBITMQ_URL", &c.RabbitMQ.URL)
 	dur("RT_RABBITMQ_RECONNECT_MIN", &c.RabbitMQ.ReconnectMin)

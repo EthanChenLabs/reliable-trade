@@ -184,3 +184,45 @@ func TestMySQLSessionTimeouts(t *testing.T) {
 		}
 	}
 }
+
+func TestRedisDegradationConfig(t *testing.T) {
+	t.Setenv("RT_REDIS_DIAL_TIMEOUT", "300ms")
+	t.Setenv("RT_REDIS_READ_TIMEOUT", "150ms")
+	t.Setenv("RT_REDIS_WRITE_TIMEOUT", "180ms")
+	t.Setenv("RT_REDIS_FAILURE_THRESHOLD", "5")
+	t.Setenv("RT_REDIS_COOLDOWN", "15s")
+	t.Setenv("RT_REDIS_STOCK_CACHE_TTL", "3s")
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	r := cfg.Redis
+	if r.DialTimeout != 300*time.Millisecond || r.ReadTimeout != 150*time.Millisecond ||
+		r.WriteTimeout != 180*time.Millisecond || r.FailureThreshold != 5 ||
+		r.Cooldown != 15*time.Second || r.StockCacheTTL != 3*time.Second {
+		t.Fatalf("unexpected redis config: %+v", r)
+	}
+
+	cases := []struct {
+		name string
+		edit func(*RedisConfig)
+		ok   bool
+	}{
+		{"defaults", func(*RedisConfig) {}, true},
+		{"cache disabled", func(r *RedisConfig) { r.StockCacheTTL = 0 }, true},
+		{"zero dial timeout", func(r *RedisConfig) { r.DialTimeout = 0 }, false},
+		{"zero read timeout", func(r *RedisConfig) { r.ReadTimeout = 0 }, false},
+		{"zero write timeout", func(r *RedisConfig) { r.WriteTimeout = 0 }, false},
+		{"zero failure threshold", func(r *RedisConfig) { r.FailureThreshold = 0 }, false},
+		{"zero cooldown", func(r *RedisConfig) { r.Cooldown = 0 }, false},
+		{"negative cache ttl", func(r *RedisConfig) { r.StockCacheTTL = -time.Second }, false},
+	}
+	for _, tc := range cases {
+		c := Default()
+		tc.edit(&c.Redis)
+		if err := c.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%s: ok=%v, err=%v", tc.name, tc.ok, err)
+		}
+	}
+}

@@ -189,3 +189,10 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "{{ $labels.job }} 抓取失败：{{ $labels.pod }}"
+      - alert: RTRedisDegraded
+        expr: rt_redis_available{component="server"} == 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Redis 处于降级态：{{ $labels.pod }}"
+          description: "缓存与认证分布式限流已自动降级回源 MySQL / 单实例本地限流，核心交易未中断。见 docs/runbooks/redis-recovery.md。"

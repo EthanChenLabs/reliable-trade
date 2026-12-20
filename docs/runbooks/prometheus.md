@@ -14,7 +14,7 @@ kubectl -n reliable-trade rollout status deployment/prometheus
 kubectl -n reliable-trade port-forward service/prometheus 19090:9090
 ```
 
-浏览器打开 <http://127.0.0.1:19090>：`Status → Target health` 应看到每个 server Pod 一个 `trade-server` 目标（`:9090`）、每个 worker Pod 一个 `trade-worker` 目标（`:8081`），状态均为 UP；`Alerts` 页列出四条告警规则。
+浏览器打开 <http://127.0.0.1:19090>：`Status → Target health` 应看到每个 server Pod 一个 `trade-server` 目标（`:9090`）、每个 worker Pod 一个 `trade-worker` 目标（`:8081`），状态均为 UP；`Alerts` 页列出五条告警规则。
 
 可选看板（Grafana，镜像约 500 MB 压缩体积，首次拉取较慢）：
 
@@ -72,6 +72,7 @@ kubectl -n reliable-trade port-forward service/grafana 13000:3000
 | `RTVersionP99Regression` | P99 > 基线 × 2，且 P99 > 50ms | 请求 ≥ 100 / 5m |
 | `RTVersionOrderSuccessDrop` | 下单成功率 < 基线 − 1 个百分点 | 下单 ≥ 30 / 5m |
 | `RTScrapeTargetDown` | server / worker 抓取失败（1 分钟） | — |
+| `RTRedisDegraded` | `rt_redis_available{component="server"} == 0`（1 分钟，warning，不触发灰度中止） | — |
 
 - 5xx 阈值是绝对值，对每个版本都生效，普通滚动更新（无金丝雀）时同样有效。
 - P99 与成功率是相对阈值，只在两个及以上版本同时运行时判定。50ms 下限避免在毫秒级延迟上因直方图分桶（5ms、10ms、25ms、50ms…）造成误报。

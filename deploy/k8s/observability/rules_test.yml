@@ -216,3 +216,23 @@ tests:
       - {alertname: RTVersionHigh5xxRatio, eval_time: 10m, exp_alerts: []}
       - {alertname: RTVersionP99Regression, eval_time: 10m, exp_alerts: []}
       - {alertname: RTVersionOrderSuccessDrop, eval_time: 10m, exp_alerts: []}
+
+  - name: redis degraded alert fires after 1m and clears on recovery
+    interval: 15s
+    input_series:
+      - series: 'rt_redis_available{component="server",version="v0.4",pod="server-a"}'
+        values: '1 1 0 0 0 0 0 0 1 1 1 1'
+    alert_rule_test:
+      - alertname: RTRedisDegraded
+        eval_time: 1m
+        exp_alerts: []
+      - alertname: RTRedisDegraded
+        eval_time: 1m45s
+        exp_alerts:
+          - exp_labels: {severity: warning, component: server, version: v0.4, pod: server-a}
+            exp_annotations:
+              summary: "Redis 处于降级态：server-a"
+              description: "缓存与认证分布式限流已自动降级回源 MySQL / 单实例本地限流，核心交易未中断。见 docs/runbooks/redis-recovery.md。"
+      - alertname: RTRedisDegraded
+        eval_time: 2m30s
+        exp_alerts: []
