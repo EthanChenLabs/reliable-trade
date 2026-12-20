@@ -106,3 +106,51 @@ func TestCloseWhenUnready(t *testing.T) {
 		t.Fatalf("draining: Connection=%q, want close", got)
 	}
 }
+
+func TestReadyOptionalDegraded(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var redisDown, mysqlDown bool
+	c := New(time.Second)
+	c.Add("mysql", func(context.Context) error {
+		if mysqlDown {
+			return errors.New("mysql down")
+		}
+		return nil
+	})
+	c.AddOptional("redis", func(context.Context) error {
+		if redisDown {
+			return errors.New("redis down")
+		}
+		return nil
+	})
+
+	// 全部正常：200 ok
+	code, res := serve(t, c, "/readyz")
+	if code != http.StatusOK || res.Status != "ok" || res.Checks["redis"] != "ok" || !c.Ready() {
+		t.Fatalf("all ok: code=%d res=%+v ready=%v", code, res, c.Ready())
+	}
+
+	// 仅可选依赖 Redis 失败：仍返回 200（status="degraded"），保持就绪不摘流
+	redisDown = true
+	code, res = serve(t, c, "/readyz")
+	if code != http.StatusOK || res.Status != "degraded" || res.Checks["redis"] != "degraded" || res.Checks["mysql"] != "ok" || !c.Ready() {
+		t.Fatalf("redis degraded: code=%d res=%+v ready=%v", code, res, c.Ready())
+	}
+
+	// 降级态下业务响应不带 Connection: close
+	r := gin.New()
+	r.Use(c.CloseWhenUnready())
+	r.GET("/api", func(ctx *gin.Context) { ctx.Status(http.StatusNoContent) })
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api", nil))
+	if got := w.Header().Get("Connection"); got != "" {
+		t.Fatalf("optional degraded should not close keep-alive: Connection=%q", got)
+	}
+
+	// 必须依赖 MySQL 也失败：返回 503 unavailable 并标记未就绪
+	mysqlDown = true
+	code, res = serve(t, c, "/readyz")
+	if code != http.StatusServiceUnavailable || res.Status != "unavailable" || res.Checks["mysql"] != "fail" || res.Checks["redis"] != "degraded" || c.Ready() {
+		t.Fatalf("mysql fail + redis degraded: code=%d res=%+v ready=%v", code, res, c.Ready())
+	}
+}

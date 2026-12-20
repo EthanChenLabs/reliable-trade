@@ -1,6 +1,7 @@
 package user
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/EthanChenLabs/reliable-trade/internal/app"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/cache"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/config"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/httpserver"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/metrics"
 )
 
 func TestConcurrentRateLimit(t *testing.T) {
@@ -76,5 +83,33 @@ func TestCredentialValidation(t *testing.T) {
 		if w.Code != 400 {
 			t.Errorf("got %d", w.Code)
 		}
+	}
+}
+
+func TestRateLimitFallsBackToLocalWhenRedisDegraded(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	// 空地址构造已降级的 Redis 客户端，验证触发降级指标且回退到本地限流器。
+	rdb := cache.Open(context.Background(), config.RedisConfig{}, log)
+	defer func() { _ = rdb.Close() }()
+
+	before := testutil.ToFloat64(metrics.RedisFallbacks.WithLabelValues(authRateLimitFeat, "circuit_open"))
+	engine := httpserver.NewEngine("test", log)
+	New(&app.Deps{Log: log, Redis: rdb}).RegisterRoutes(engine.Group("/api/v1"))
+
+	for i := 0; i <= requestsPerMinute; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader("{}"))
+		req.Header.Set("X-Forwarded-For", "198.51.100.99")
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, req)
+		if i < requestsPerMinute && w.Code != http.StatusUnauthorized {
+			t.Fatalf("request %d: got %d, want 401", i, w.Code)
+		}
+		if i == requestsPerMinute && (w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "") {
+			t.Fatalf("request %d: got %d, want 429 with Retry-After", i, w.Code)
+		}
+	}
+	after := testutil.ToFloat64(metrics.RedisFallbacks.WithLabelValues(authRateLimitFeat, "circuit_open"))
+	if after-before < float64(requestsPerMinute+1) {
+		t.Fatalf("fallback metric delta=%.0f, want >=%d", after-before, requestsPerMinute+1)
 	}
 }

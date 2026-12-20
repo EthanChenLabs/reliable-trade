@@ -13,7 +13,6 @@ import (
 	"log/slog"
 
 	"github.com/gin-gonic/gin"
-	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/auth"
@@ -30,7 +29,7 @@ type Deps struct {
 	Config config.Config
 	Log    *slog.Logger
 	DB     *gorm.DB
-	Redis  *redis.Client
+	Redis  *cache.Client
 	MQ     *mq.Conn
 	// Auth 校验 JWT 并把租户、用户写入 context；需要登录的路由挂 Auth.Middleware()。
 	Auth *auth.Verifier
@@ -44,7 +43,8 @@ type Module interface {
 	RegisterRoutes(rg *gin.RouterGroup)
 }
 
-// Open 建立 MySQL、Redis、RabbitMQ 连接。任一失败则关闭已打开的连接并返回错误。
+// Open 建立 MySQL、Redis、RabbitMQ 连接。MySQL 或 RabbitMQ 失败会关闭已打开的连接并返回错误；
+// Redis 为可降级依赖，启动探测失败不会阻塞进程启动，而是以熔断降级态运行并在恢复后自动切回。
 // 返回的 close 函数按打开的逆序关闭连接。
 func Open(ctx context.Context, cfg config.Config, log *slog.Logger) (*Deps, func() error, error) {
 	verifier, err := auth.NewHS256(cfg.Auth.JWTSecret)
@@ -68,11 +68,7 @@ func Open(ctx context.Context, cfg config.Config, log *slog.Logger) (*Deps, func
 	d.DB = db
 	closers = append(closers, func() error { return database.Close(db) })
 
-	rdb, err := cache.Open(ctx, cfg.Redis)
-	if err != nil {
-		_ = closeAll()
-		return nil, nil, err
-	}
+	rdb := cache.Open(ctx, cfg.Redis, log)
 	d.Redis = rdb
 	closers = append(closers, rdb.Close)
 
@@ -88,19 +84,25 @@ func Open(ctx context.Context, cfg config.Config, log *slog.Logger) (*Deps, func
 }
 
 // RegisterHealthChecks 把各依赖注册到就绪检查。失败详情写日志，不回显给调用方。
+// MySQL 与 RabbitMQ 为必须依赖；Redis 为可降级依赖，失败时 /readyz 仍返回 200（status="degraded"）。
 func (d *Deps) RegisterHealthChecks(c *health.Checker) {
 	c.Add("mysql", d.logged("mysql", func(ctx context.Context) error { return database.Ping(ctx, d.DB) }))
-	c.Add("redis", d.logged("redis", func(ctx context.Context) error { return d.Redis.Ping(ctx).Err() }))
+	if d.Redis != nil {
+		c.AddOptional("redis", d.logged("redis", d.Redis.Ping))
+	}
 	c.Add("rabbitmq", d.logged("rabbitmq", d.MQ.Ping))
 }
 
-// RegisterMetrics 导出 MySQL 连接池与 RabbitMQ 连接状态指标。
+// RegisterMetrics 导出 MySQL 连接池、Redis 降级状态与 RabbitMQ 连接状态指标。
 func (d *Deps) RegisterMetrics(r *metrics.Registry) error {
 	sqlDB, err := d.DB.DB()
 	if err != nil {
 		return err
 	}
 	r.RegisterDB("mysql", sqlDB)
+	if d.Redis != nil {
+		r.RegisterRedis(d.Redis)
+	}
 	r.RegisterMQ(d.MQ)
 	return nil
 }

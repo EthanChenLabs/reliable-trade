@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 新增
+
+- Redis 熔断降级与自动恢复：`internal/platform/cache` 新增带短超时与熔断器的客户端，Redis 启动不可用时不阻塞进程启动；`/readyz` 支持可选依赖检查（`AddOptional`），Redis 故障时保持 HTTP `200`（`status="degraded"`）不触发摘流；接入库存只读查询缓存（`GET /api/v1/inventories/:sku`）与认证分布式限流（`/v1/auth/*`、`/api/v1/auth/*`），故障时自动降级直连 MySQL / 单实例本地限流，恢复后自动切回；导出 `rt_redis_*` 指标并新增 warning 告警 `RTRedisDegraded`。详见 [Redis 恢复手册](docs/runbooks/redis-recovery.md)与[演练报告](docs/reports/2026-12-20-redis-degradation.md)。
+
 ## [0.3.0]
 
 V0.3 增加网关灰度分流、Prometheus 指标与 Argo Rollouts 自动推进和中止。演练和升级说明见 [v0.3.0 发布说明](docs/releases/v0.3.0.md)。

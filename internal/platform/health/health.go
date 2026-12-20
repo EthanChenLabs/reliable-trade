@@ -1,7 +1,8 @@
 // Package health 提供存活（liveness）与就绪（readiness）检查。
 //
 //   - GET /healthz：进程存活即 200，不检查依赖（避免依赖抖动导致 Pod 被反复重启）。
-//   - GET /readyz：依赖全部可用且未进入停机流程才 200，否则 503，供 readiness 探针与网关摘流。
+//   - GET /readyz：必须依赖全部可用且未进入停机流程返回 200（可选依赖失败时 status="degraded" 但仍 200），
+//     必须依赖失败或停机时返回 503，供 readiness 探针与网关摘流。
 package health
 
 import (
@@ -18,11 +19,16 @@ import (
 // CheckFunc 检查一个依赖，返回 nil 表示可用。
 type CheckFunc func(ctx context.Context) error
 
+type checkEntry struct {
+	fn       CheckFunc
+	optional bool
+}
+
 // Checker 汇总多个依赖检查。
 type Checker struct {
 	timeout  time.Duration
 	mu       sync.RWMutex
-	checks   map[string]CheckFunc
+	checks   map[string]checkEntry
 	draining atomic.Bool
 	// unready 记录最近一次就绪检查是否失败，供 CloseWhenUnready 使用，不额外发起检查。
 	unready atomic.Bool
@@ -30,14 +36,22 @@ type Checker struct {
 
 // New 创建 Checker，timeout 为单次 readiness 检查的总超时。
 func New(timeout time.Duration) *Checker {
-	return &Checker{timeout: timeout, checks: map[string]CheckFunc{}}
+	return &Checker{timeout: timeout, checks: map[string]checkEntry{}}
 }
 
-// Add 注册一个依赖检查。
+// Add 注册一个必须依赖检查；失败时 /readyz 返回 503 并触发摘流。
 func (c *Checker) Add(name string, fn CheckFunc) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.checks[name] = fn
+	c.checks[name] = checkEntry{fn: fn}
+}
+
+// AddOptional 注册一个可降级依赖检查（如 Redis）。
+// 失败时在 checks 中标记为 "degraded"、整体 status 为 "degraded"，但 /readyz 仍返回 200，不触发摘流。
+func (c *Checker) AddOptional(name string, fn CheckFunc) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.checks[name] = checkEntry{fn: fn, optional: true}
 }
 
 // SetDraining 标记进入停机流程：此后 readiness 返回 503，让流量先摘除再关闭服务。
@@ -64,9 +78,9 @@ func (c *Checker) Check(ctx context.Context) (Result, bool) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	fns := make([]CheckFunc, len(names))
+	entries := make([]checkEntry, len(names))
 	for i, n := range names {
-		fns[i] = c.checks[n]
+		entries[i] = c.checks[n]
 	}
 	c.mu.RUnlock()
 
@@ -76,24 +90,32 @@ func (c *Checker) Check(ctx context.Context) (Result, bool) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			errs[i] = fns[i](ctx)
+			errs[i] = entries[i].fn(ctx)
 		}(i)
 	}
 	wg.Wait()
 
 	res := Result{Status: "ok", Checks: make(map[string]string, len(names))}
 	ok := true
+	degraded := false
 	for i, n := range names {
 		if errs[i] != nil {
-			ok = false
-			// 只返回失败状态，不回显错误详情（可能包含地址等内部信息）；详情写日志。
-			res.Checks[n] = "fail"
+			// 只返回失败或降级状态，不回显错误详情（可能包含地址等内部信息）；详情写日志。
+			if entries[i].optional {
+				degraded = true
+				res.Checks[n] = "degraded"
+			} else {
+				ok = false
+				res.Checks[n] = "fail"
+			}
 		} else {
 			res.Checks[n] = "ok"
 		}
 	}
 	if !ok {
 		res.Status = "unavailable"
+	} else if degraded {
+		res.Status = "degraded"
 	}
 	c.unready.Store(!ok)
 	return res, ok
