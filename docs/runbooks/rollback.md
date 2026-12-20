@@ -179,4 +179,4 @@ done
 3. **改语义分步走**：例如把字段拆成两列，按「加新列 → 双写 → 回填 → 读切换 → 停写旧列 → 删除旧列（Contract）」分多个版本完成（计划 §05）。
 4. **迁移本身不依赖新代码**：迁移在新版本 Pod 启动前执行，此时旧代码仍在处理请求。大表 DDL 先评估锁表时间。
 
-`internal/platform/migrator` 的 `TestMigrationsAreExpandOnly` 在 CI 中检查第 1、2 条：出现 `DROP`、`RENAME`、`MODIFY`、`CHANGE`、`TRUNCATE`，或新增无默认值的 `NOT NULL` 列时失败，除非文件首行声明 `-- contract:`。
+`internal/platform/migrator` 的 `TestMigrationsAreExpandOnly` 在 CI 中检查第 1、2 条：出现 `DROP`、`RENAME`、`MODIFY`、`CHANGE`、`TRUNCATE`，或新增无默认值的 `NOT NULL` 列时失败，除非文件首行声明 `-- contract:`。完整步骤与回滚边界演练见 [MySQL Expand/Contract 迁移演练](../reports/2026-12-14-expand-contract.md)。
