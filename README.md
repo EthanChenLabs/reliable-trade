@@ -134,7 +134,7 @@ kubectl -n kube-system port-forward service/traefik 18080:80
 
 - 业务与设计：[状态机](docs/architecture/state-machines.md)、[数据模型与 ER 图](docs/architecture/data-model.md)、[对账规则](docs/architecture/reconciliation.md)、[架构决策](docs/adr/README.md)
 - 实验操作：[本地开发与交易联调](docs/runbooks/local-development.md)、[K3s 部署](deploy/k8s/README.md)、[故障分诊与恢复总览](docs/runbooks/incident-recovery.md)、[MySQL 备份与 Binlog PITR](docs/runbooks/mysql-backup-pitr.md)、[Redis 降级与故障恢复](docs/runbooks/redis-recovery.md)、[Outbox 与 RabbitMQ 死信重放](docs/runbooks/outbox-mq.md)、[持续下单负载客户端](tests/load/README.md)
-- 项目进度：[v0.5.0 发布说明](docs/releases/v0.5.0.md)、[v0.3.0 发布说明](docs/releases/v0.3.0.md)、[路线图](docs/reliable-trade-plan.md)、[更新日志](CHANGELOG.md)
+- 项目进度：[V1.0 开发计划与进度](docs/development-plan.md)、[v0.5.0 发布说明](docs/releases/v0.5.0.md)、[v0.3.0 发布说明](docs/releases/v0.3.0.md)、[路线图](docs/reliable-trade-plan.md)、[更新日志](CHANGELOG.md)
 - 参与方式：[贡献指南](CONTRIBUTING.md)。从最新 `main` 创建分支，完成测试后通过 PR 提交。
 
 本项目采用 [MIT 许可证](LICENSE)。
