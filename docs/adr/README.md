@@ -21,3 +21,4 @@
 | [0003](0003-refund-execution.md) | 模拟退款的领取与回调幂等 | 提议 | 2026-12-11 |
 | [0005](0005-gateway-api-traefik.md) | 网关采用 Gateway API（HTTPRoute），由 K3s 自带 Traefik 实现 | 提议 | 2026-12-13 |
 | [0006](0006-tenant-canary-routing.md) | 校验 JWT 后按租户选择灰度后端 | 已接受 | 2026-12-13 |
+| [0007](0007-v1-service-splitting.md) | V1.0 服务拆分顺序、gRPC 契约与跨服务一致性方案 | 提议 | 2026-12-20 |

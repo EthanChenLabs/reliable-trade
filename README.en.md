@@ -118,7 +118,7 @@ Enable observability with `kubectl apply -k deploy/k8s/observability`, manual ca
 
 - **Architecture & Decisions**: [State Machines](docs/architecture/state-machines.md), [Data Model](docs/architecture/data-model.md), [Reconciliation](docs/architecture/reconciliation.md), [Metrics](docs/architecture/metrics.md), [ADRs](docs/adr/README.md)
 - **Operations & Recovery**: [Incident Recovery Triage](docs/runbooks/incident-recovery.md), [Local Development](docs/runbooks/local-development.md), [K3s Deployment](deploy/k8s/README.md), [MySQL PITR](docs/runbooks/mysql-backup-pitr.md), [Redis Recovery](docs/runbooks/redis-recovery.md), [Outbox & MQ](docs/runbooks/outbox-mq.md)
-- **Releases & Roadmap**: [v0.5.0 Release Notes](docs/releases/v0.5.0.md), [Roadmap](docs/reliable-trade-plan.md), [Changelog](CHANGELOG.md)
+- **Releases & Roadmap**: [V1.0 Development Plan](docs/development-plan.md), [v0.5.0 Release Notes](docs/releases/v0.5.0.md), [Roadmap](docs/reliable-trade-plan.md), [Changelog](CHANGELOG.md)
 - **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 Licensed under the [MIT License](LICENSE).
