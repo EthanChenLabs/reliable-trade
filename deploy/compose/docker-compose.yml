@@ -31,6 +31,12 @@ services:
       - --collation-server=utf8mb4_0900_ai_ci
       - --default-time-zone=+00:00
       - --transaction-isolation=READ-COMMITTED
+      - --server-id=1
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --binlog-row-image=FULL
+      - --binlog-expire-logs-seconds=604800
+      - --sync-binlog=1
     ports: ["${MYSQL_PORT:-3306}:3306"]
     volumes: [mysql-data:/var/lib/mysql]
     healthcheck:
