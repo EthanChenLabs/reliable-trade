@@ -15,6 +15,7 @@ import (
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/database"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/httpserver"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/logger"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/outbox"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/tenant"
 )
 
@@ -209,6 +210,23 @@ func (s *Service) apply(ctx context.Context, tx *gorm.DB, p *Payment, o *order.O
 			return CallbackOutcome{}, err
 		}
 		if paid {
+			if err := outbox.Write(ctx, tx, outbox.WriteInput{
+				TenantID:      o.TenantID,
+				EventID:       "evt_order_paid_" + o.OrderNo,
+				EventType:     outbox.EventOrderPaid,
+				SchemaVersion: outbox.SchemaV1,
+				AggregateType: "order",
+				AggregateID:   o.OrderNo,
+				Payload: outbox.OrderPaidPayload{
+					OrderNo:   o.OrderNo,
+					PaymentNo: p.PaymentNo,
+					Amount:    p.Amount,
+					Currency:  p.Currency,
+					PaidAt:    now,
+				},
+			}); err != nil {
+				return CallbackOutcome{}, err
+			}
 			return CallbackOutcome{Result: CallbackApplied}, nil
 		}
 	}
@@ -227,8 +245,31 @@ func (s *Service) createLatePaymentRefund(ctx context.Context, tx *gorm.DB, p *P
 	r := Refund{TenantID: p.TenantID, RefundNo: order.NewNo("R"), IdempotencyKey: "LATE_PAYMENT:" + p.PaymentNo,
 		PaymentID: p.ID, OrderID: p.OrderID, Amount: p.Amount, Reason: RefundReasonLatePay, Status: RefundPending,
 		CreatedAt: now, UpdatedAt: now}
-	err := tx.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&r).Error
-	return r.RefundNo, err
+	res := tx.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&r)
+	if res.Error != nil {
+		return "", res.Error
+	}
+	if res.RowsAffected > 0 {
+		if err := outbox.Write(ctx, tx, outbox.WriteInput{
+			TenantID:      r.TenantID,
+			EventID:       "evt_refund_req_" + r.RefundNo,
+			EventType:     outbox.EventRefundRequested,
+			SchemaVersion: outbox.SchemaV1,
+			AggregateType: "refund",
+			AggregateID:   r.RefundNo,
+			Payload: outbox.RefundRequestedPayload{
+				RefundID:  r.ID,
+				RefundNo:  r.RefundNo,
+				OrderID:   r.OrderID,
+				PaymentID: r.PaymentID,
+				Amount:    r.Amount,
+				Reason:    r.Reason,
+			},
+		}); err != nil {
+			return "", err
+		}
+	}
+	return r.RefundNo, nil
 }
 
 func (s *Service) transition(ctx context.Context, tx *gorm.DB, p *Payment, to string, extra map[string]any) error {

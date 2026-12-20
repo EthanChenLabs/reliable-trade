@@ -236,3 +236,20 @@ tests:
       - alertname: RTRedisDegraded
         eval_time: 2m30s
         exp_alerts: []
+
+  - name: mq dead letter alert fires when dlq increases
+    interval: 15s
+    input_series:
+      - series: 'rt_mq_consumed_total{component="worker",version="v0.4",consumer="order.notifier",event_type="order.paid",result="dlq"}'
+        values: '0 0 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - alertname: RTMQDeadLetters
+        eval_time: 45s
+        exp_alerts: []
+      - alertname: RTMQDeadLetters
+        eval_time: 1m45s
+        exp_alerts:
+          - exp_labels: {severity: warning, consumer: order.notifier, event_type: order.paid}
+            exp_annotations:
+              summary: "消费者 order.notifier 出现死信消息（order.paid）"
+              description: "存在不兼容版本、畸形报文或重试耗尽的消息被隔离至 DLQ，请排查后使用 devtool mq-replay 重放。见 docs/runbooks/outbox-mq.md。"

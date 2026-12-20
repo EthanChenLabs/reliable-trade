@@ -5,6 +5,8 @@
 //	devtool mockpay -payment P... -amount 1990 [-result SUCCESS|FAILED] [-txn T...] [-repeat 3]
 //	devtool mockrefund -refund R... -amount 1990 [-attempt 1] [-result SUCCESS|FAILED] [-repeat 3]
 //	                                               以模拟渠道身份发送签名回调，-repeat 演示重复投递
+//	devtool mq-replay -consumer order.notifier [-reason unsupported_version] [-event-id ...] [-limit 100] [-dry-run]
+//	                                               查看或安全重放指定消费者的死信队列消息
 //
 // 读取与 server 相同的配置（-config / RT_CONFIG / RT_* 环境变量）。
 package main
@@ -28,6 +30,8 @@ import (
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/config"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/database"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/logger"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/mq"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/outbox"
 )
 
 func main() {
@@ -39,7 +43,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: devtool seed | token | mockpay | mockrefund  (-h for flags)")
+		return errors.New("usage: devtool seed | token | mockpay | mockrefund | mq-replay  (-h for flags)")
 	}
 	cmd, args := args[0], args[1:]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -124,6 +128,29 @@ func run(args []string) error {
 			fmt.Printf("delivery %d: %d %s\n", i, resp.StatusCode, strings.TrimSpace(string(b)))
 		}
 		return nil
+	case "mq-replay":
+		consumer := fs.String("consumer", "", "目标消费者名，如 order.notifier / refund.executor (required)")
+		prefix := fs.String("queue-prefix", outbox.DefaultQueuePrefix, "队列前缀")
+		reason := fs.String("reason", "", "按 x-dlq-reason 过滤（如 unsupported_version / max_retries_exceeded）")
+		eventID := fs.String("event-id", "", "只重放指定 event_id")
+		limit := fs.Int("limit", 100, "单次最多扫描/重放条数")
+		dryRun := fs.Bool("dry-run", false, "只查看死信队列内容，不重放")
+		_ = fs.Parse(args)
+		if *consumer == "" {
+			return errors.New("mq-replay: -consumer is required")
+		}
+		cfg, err := config.Load(*configPath)
+		if err != nil {
+			return err
+		}
+		return replayDLQ(cfg, outbox.ReplayOptions{
+			Consumer:    *consumer,
+			QueuePrefix: *prefix,
+			Reason:      *reason,
+			EventID:     *eventID,
+			Limit:       *limit,
+			DryRun:      *dryRun,
+		})
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
@@ -170,5 +197,31 @@ func seed(cfg config.Config) error {
 	}
 	fmt.Printf("seeded: tenant_id=%d user_id=%d skus=SKU-001,SKU-002,SKU-003 (100 each)\n", ids.TenantID, ids.UserID)
 	fmt.Println("register a new customer with tenant_code=demo, then log in at /api/v1/auth/login")
+	return nil
+}
+
+func replayDLQ(cfg config.Config, opts outbox.ReplayOptions) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	log := logger.New(os.Stderr, "warn", "text")
+	conn, err := mq.Dial(cfg.RabbitMQ, log)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+
+	rep, err := outbox.ReplayDLQ(ctx, conn, opts)
+	if err != nil {
+		return err
+	}
+	mode := "replay"
+	if opts.DryRun {
+		mode = "dry-run"
+	}
+	fmt.Printf("dlq %s (%s): scanned=%d replayed=%d skipped=%d\n", rep.Queue, mode, rep.Scanned, rep.Replayed, rep.Skipped)
+	for _, e := range rep.Entries {
+		fmt.Printf("  event_id=%s type=%s v=%d reason=%s retries=%d replayed=%v err=%q\n",
+			e.EventID, e.EventType, e.SchemaVersion, e.Reason, e.RetryCount, e.Replayed, e.LastError)
+	}
 	return nil
 }

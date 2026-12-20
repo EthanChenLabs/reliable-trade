@@ -53,8 +53,11 @@ server 收到 SIGTERM 后，指标端口在业务服务完全退出后才关闭�
 | `rt_redis_fallback_total` | counter | `feature` `reason` | 触发本地 / MySQL 降级路径的次数。`reason`：`circuit_open`（熔断快速失败）/ `error`（超时或服务端错误） |
 | `rt_rabbitmq_connected` | gauge | | RabbitMQ 连接可用为 1，断线重连中为 0 |
 | `rt_rabbitmq_reconnects_total` | counter | | 断线后重连成功次数 |
+| `rt_outbox_pending` | gauge | | 当前处于 `PENDING` 状态等待发布的 Outbox 事件数 |
+| `rt_outbox_published_total` | counter | `event_type` `result` | Outbox 中继发布结果（`ok` / `error`） |
+| `rt_mq_consumed_total` | counter | `consumer` `event_type` `result` | RabbitMQ 业务消费结果（`applied` / `duplicate` / `retry` / `dlq`） |
 
-当前业务流程尚未使用消息队列收发业务消息，因此只导出连接状态，暂无队列级指标。
+Outbox 与业务消息拓扑、版本兼容和死信重放见 [Runbook：Outbox 与 RabbitMQ 业务消息](../runbooks/outbox-mq.md)。
 
 另有 Go 运行时（`go_*`）与进程（`process_*`）指标。这两组不带 `version` / `component` 标签（`go_info` 自带的 `version` 是 Go 版本），按 Pod 标签区分。
 
@@ -85,4 +88,8 @@ sum(rate(go_sql_wait_count_total{db_name="mysql"}[5m]))
 # Redis 可用状态与降级回源速率
 rt_redis_available{component="server"}
 sum by (feature, reason) (rate(rt_redis_fallback_total[5m]))
+
+# Outbox 积压与 MQ 消费/死信速率
+rt_outbox_pending
+sum by (consumer, event_type, result) (rate(rt_mq_consumed_total[5m]))
 ```

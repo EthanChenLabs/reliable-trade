@@ -6,6 +6,7 @@
 
 ### 新增
 
+- Outbox 与 RabbitMQ 业务消息可靠投递（#62）：新增纯 Expand 迁移 `000009_outbox_mq`（`outbox_events`、`mq_consumed_events`、`order_notifications`）；支付成功与退款申请同事务写入 Outbox，`mq.Conn.PublishConfirm` 启用 Publisher Confirm；定义统一消息信封与向后/向前兼容策略，消费端在单事务内写入 `(consumer, event_id)` 去重记录与业务副作用并在提交后手动 ACK；临时失败走独立延迟重试队列，不兼容版本与重试耗尽隔离至死信队列并支持 `devtool mq-replay` 安全查看与重放；导出 `rt_outbox_*`、`rt_mq_consumed_total` 指标与 `RTMQDeadLetters` 告警。详见 [Outbox/MQ 手册](docs/runbooks/outbox-mq.md)与[演练报告](docs/reports/2026-12-20-outbox-mq.md)。
 - Redis 熔断降级与自动恢复：`internal/platform/cache` 新增带短超时与熔断器的客户端，Redis 启动不可用时不阻塞进程启动；`/readyz` 支持可选依赖检查（`AddOptional`），Redis 故障时保持 HTTP `200`（`status="degraded"`）不触发摘流；接入库存只读查询缓存（`GET /api/v1/inventories/:sku`）与认证分布式限流（`/v1/auth/*`、`/api/v1/auth/*`），故障时自动降级直连 MySQL / 单实例本地限流，恢复后自动切回；导出 `rt_redis_*` 指标并新增 warning 告警 `RTRedisDegraded`。详见 [Redis 恢复手册](docs/runbooks/redis-recovery.md)与[演练报告](docs/reports/2026-12-20-redis-degradation.md)。
 
 ## [0.3.0]

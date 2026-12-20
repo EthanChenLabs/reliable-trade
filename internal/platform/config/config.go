@@ -28,6 +28,7 @@ type Config struct {
 	Auth     AuthConfig     `yaml:"auth"`
 	Order    OrderConfig    `yaml:"order"`
 	Payment  PaymentConfig  `yaml:"payment"`
+	Outbox   OutboxConfig   `yaml:"outbox"`
 }
 
 type AppConfig struct {
@@ -124,6 +125,17 @@ type PaymentConfig struct {
 	MockRefundResult string `yaml:"mock_refund_result"`
 }
 
+// OutboxConfig 配置 Outbox 中继发布与 RabbitMQ 业务消费者参数。
+type OutboxConfig struct {
+	PollInterval       time.Duration `yaml:"poll_interval"`
+	BatchSize          int           `yaml:"batch_size"`
+	LeaseDuration      time.Duration `yaml:"lease_duration"`
+	PublishTimeout     time.Duration `yaml:"publish_timeout"`
+	ConsumerMaxRetries int           `yaml:"consumer_max_retries"`
+	ConsumerRetryDelay time.Duration `yaml:"consumer_retry_delay"`
+	ConsumerPrefetch   int           `yaml:"consumer_prefetch"`
+}
+
 // 本地开发用的默认密钥。Validate 在 prod 环境拒绝它们。
 const (
 	DevJWTSecret  = "local-dev-jwt-secret-change-me-0000"
@@ -166,6 +178,15 @@ func Default() Config {
 		Auth:     AuthConfig{JWTSecret: DevJWTSecret, TokenTTL: time.Hour},
 		Order:    OrderConfig{PayTimeout: 15 * time.Minute, ExpiryScanInterval: 10 * time.Second, ExpiryBatchSize: 100},
 		Payment:  PaymentConfig{MockSecret: DevMockSecret, MockRefundResult: "SUCCESS"},
+		Outbox: OutboxConfig{
+			PollInterval:       500 * time.Millisecond,
+			BatchSize:          50,
+			LeaseDuration:      30 * time.Second,
+			PublishTimeout:     5 * time.Second,
+			ConsumerMaxRetries: 3,
+			ConsumerRetryDelay: time.Second,
+			ConsumerPrefetch:   10,
+		},
 	}
 }
 
@@ -266,6 +287,27 @@ func (c Config) Validate() error {
 	}
 	if c.Order.ExpiryBatchSize <= 0 {
 		errs = append(errs, errors.New("order.expiry_batch_size must be positive"))
+	}
+	if c.Outbox.PollInterval <= 0 {
+		errs = append(errs, errors.New("outbox.poll_interval must be positive"))
+	}
+	if c.Outbox.BatchSize <= 0 {
+		errs = append(errs, errors.New("outbox.batch_size must be positive"))
+	}
+	if c.Outbox.LeaseDuration <= 0 {
+		errs = append(errs, errors.New("outbox.lease_duration must be positive"))
+	}
+	if c.Outbox.PublishTimeout <= 0 {
+		errs = append(errs, errors.New("outbox.publish_timeout must be positive"))
+	}
+	if c.Outbox.ConsumerMaxRetries < 0 {
+		errs = append(errs, errors.New("outbox.consumer_max_retries must not be negative"))
+	}
+	if c.Outbox.ConsumerRetryDelay <= 0 {
+		errs = append(errs, errors.New("outbox.consumer_retry_delay must be positive"))
+	}
+	if c.Outbox.ConsumerPrefetch <= 0 {
+		errs = append(errs, errors.New("outbox.consumer_prefetch must be positive"))
 	}
 	errs = append(errs, c.Order.DrillFault.validate(c.App.Env))
 	return errors.Join(errs...)
@@ -378,6 +420,14 @@ func applyEnv(c *Config, lookup lookupFunc) error {
 	dur("RT_ORDER_DRILL_FAULT_DELAY", &c.Order.DrillFault.Delay)
 	str("RT_PAYMENT_MOCK_SECRET", &c.Payment.MockSecret)
 	str("RT_PAYMENT_MOCK_REFUND_RESULT", &c.Payment.MockRefundResult)
+
+	dur("RT_OUTBOX_POLL_INTERVAL", &c.Outbox.PollInterval)
+	num("RT_OUTBOX_BATCH_SIZE", &c.Outbox.BatchSize)
+	dur("RT_OUTBOX_LEASE_DURATION", &c.Outbox.LeaseDuration)
+	dur("RT_OUTBOX_PUBLISH_TIMEOUT", &c.Outbox.PublishTimeout)
+	num("RT_OUTBOX_CONSUMER_MAX_RETRIES", &c.Outbox.ConsumerMaxRetries)
+	dur("RT_OUTBOX_CONSUMER_RETRY_DELAY", &c.Outbox.ConsumerRetryDelay)
+	num("RT_OUTBOX_CONSUMER_PREFETCH", &c.Outbox.ConsumerPrefetch)
 
 	return errors.Join(errs...)
 }

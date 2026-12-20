@@ -24,6 +24,7 @@ import (
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/httpserver"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/logger"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/metrics"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/outbox"
 )
 
 var version = "dev"
@@ -98,8 +99,12 @@ func run() error {
 			}
 		}()
 	}
+	if err := outbox.EnsureTopology(ctx, deps.MQ, orderNotifierSpec(deps), refundExecutorSpec(deps)); err != nil {
+		log.Warn("declare rabbitmq topology at startup failed, consumers will retry", "error", err)
+	}
+
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(6)
 	go func() {
 		defer wg.Done()
 		runRefunds(ctx, work, deps, payments)
@@ -107,6 +112,18 @@ func run() error {
 	go func() {
 		defer wg.Done()
 		runExpiry(ctx, work, deps, orders)
+	}()
+	go func() {
+		defer wg.Done()
+		runOutboxRelay(ctx, work, deps, version)
+	}()
+	go func() {
+		defer wg.Done()
+		runOrderNotifier(ctx, work, deps)
+	}()
+	go func() {
+		defer wg.Done()
+		runRefundConsumer(ctx, work, deps, payments)
 	}()
 	go func() {
 		defer wg.Done()

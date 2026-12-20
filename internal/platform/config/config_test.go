@@ -226,3 +226,47 @@ func TestRedisDegradationConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestOutboxConfig(t *testing.T) {
+	t.Setenv("RT_OUTBOX_POLL_INTERVAL", "250ms")
+	t.Setenv("RT_OUTBOX_BATCH_SIZE", "25")
+	t.Setenv("RT_OUTBOX_LEASE_DURATION", "15s")
+	t.Setenv("RT_OUTBOX_PUBLISH_TIMEOUT", "3s")
+	t.Setenv("RT_OUTBOX_CONSUMER_MAX_RETRIES", "4")
+	t.Setenv("RT_OUTBOX_CONSUMER_RETRY_DELAY", "500ms")
+	t.Setenv("RT_OUTBOX_CONSUMER_PREFETCH", "8")
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	o := cfg.Outbox
+	if o.PollInterval != 250*time.Millisecond || o.BatchSize != 25 || o.LeaseDuration != 15*time.Second ||
+		o.PublishTimeout != 3*time.Second || o.ConsumerMaxRetries != 4 ||
+		o.ConsumerRetryDelay != 500*time.Millisecond || o.ConsumerPrefetch != 8 {
+		t.Fatalf("unexpected outbox config: %+v", o)
+	}
+
+	cases := []struct {
+		name string
+		edit func(*OutboxConfig)
+		ok   bool
+	}{
+		{"defaults", func(*OutboxConfig) {}, true},
+		{"zero retries allowed", func(o *OutboxConfig) { o.ConsumerMaxRetries = 0 }, true},
+		{"zero poll", func(o *OutboxConfig) { o.PollInterval = 0 }, false},
+		{"zero batch", func(o *OutboxConfig) { o.BatchSize = 0 }, false},
+		{"zero lease", func(o *OutboxConfig) { o.LeaseDuration = 0 }, false},
+		{"zero publish timeout", func(o *OutboxConfig) { o.PublishTimeout = 0 }, false},
+		{"negative retries", func(o *OutboxConfig) { o.ConsumerMaxRetries = -1 }, false},
+		{"zero retry delay", func(o *OutboxConfig) { o.ConsumerRetryDelay = 0 }, false},
+		{"zero prefetch", func(o *OutboxConfig) { o.ConsumerPrefetch = 0 }, false},
+	}
+	for _, tc := range cases {
+		c := Default()
+		tc.edit(&c.Outbox)
+		if err := c.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%s: ok=%v, err=%v", tc.name, tc.ok, err)
+		}
+	}
+}
