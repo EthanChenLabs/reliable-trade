@@ -4,7 +4,7 @@
 
 ## 准备
 
-- 准备专用实验租户、可售商品和库存，再通过注册 API 创建实验账号。可售库存建议大于 `rate × duration`，避免售罄干扰验收。测试用 SKU、租户和账号每次独立创建。
+- 准备专用实验租户、可售商品和库存，再通过注册 API 创建实验账号。可售库存建议大于 `rate × duration`，避免售罄干扰验收。测试用 SKU、租户和账号每次独立创建。`-sku` 支持逗号分隔多个 SKU（如 `CAP-01,CAP-02,...`），按轮询分发以区分多商品均衡负载与单热点 SKU 行锁竞争。
 - 使用集群内可访问的 server Service 地址，例如 `http://server.reliable-trade-load.svc.cluster.local:8080`。可将 Linux 二进制放到实验集群内运行。普通 `kubectl port-forward service/server` 会绑定单个 Pod，滚动时该连接可能退出，不能用来衡量 Service 的实际副本切换。
 - 在客户端进程环境中设置 `LOAD_PASSWORD` 和实验环境中的 `RT_PAYMENT_MOCK_SECRET`。核对数据库时另设 `RT_MYSQL_DSN`，使用有查询权限的账户。日志和命令参数无需包含这些凭据。
 
@@ -61,7 +61,7 @@ go run ./tests/load verify -journal tmp/load.jsonl -run-id rt-load-demo -tenant-
 go run ./cmd/reconcile -tenant "$TENANT_ID" -since 1h
 ```
 
-- `summary` 按阶段给出已确认订单数、已支付和已取消数，并统计交易成功率、HTTP 一次成功率、全部尝试成功率及各自的 P99（毫秒，最近秩法）。HTTP 指标是客户端收到 2xx 的比例，交易成功率以业务终态为准。每笔交易的所有尝试都归到它发起时的阶段。
+- `summary` 按阶段给出已确认订单数、已支付和已取消数、实际窗口时长与达成吞吐（`achieved_tps`）、HTTP 状态码分布，并统计交易成功率、HTTP 一次成功率、全部尝试成功率及各自的 P50 / P95 / P99 / Max 延迟（毫秒，最近秩法）。HTTP 指标是客户端收到 2xx 的比例，交易成功率以业务终态为准。每笔交易的所有尝试都归到它发起时的阶段。
 - 网络错误和 5xx 最多总共尝试 4 次。重试沿用同一个订单幂等键、支付单和模拟渠道流水号。达到并发上限时记录本次未发出的交易为失败。运行结束后如有失败，`run` 返回非零，并保留日志。
 - `verify` 只查询业务表，逐笔比对幂等键、订单号、终态、状态日志和支付回调。订单缺失、出现额外记录、重复支付或客户端未确认都使校验失败。
 - `reconcile` 检查金额、库存和状态不变量。要求退出码为 0 且 `ERROR 0`。如果基线镜像不含 `/app/reconcile`，可在回滚后用含对账命令的目标镜像执行独立 Job。

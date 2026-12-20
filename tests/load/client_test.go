@@ -73,8 +73,18 @@ func TestNearestRankP99(t *testing.T) {
 		s.add(i != 100, time.Duration(i)*time.Millisecond)
 	}
 	s.finish()
-	if s.SuccessPct != 99 || s.P99MS != 99 {
+	if s.SuccessPct != 99 || s.P50MS != 50 || s.P95MS != 95 || s.P99MS != 99 || s.MaxMS != 100 {
 		t.Fatalf("unexpected stats: %+v", s)
+	}
+}
+
+func TestParseSKUs(t *testing.T) {
+	got, err := parseSKUs("SKU-1, SKU-2 ,SKU-3")
+	if err != nil || len(got) != 3 || got[1] != "SKU-2" {
+		t.Fatalf("got=%v err=%v", got, err)
+	}
+	if _, err := parseSKUs("SKU-1,,SKU-2"); err == nil {
+		t.Fatal("accepted empty sku element")
 	}
 }
 

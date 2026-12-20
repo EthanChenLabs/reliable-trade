@@ -40,7 +40,11 @@ func (c *client) login(ctx context.Context, tenant, email, password string) erro
 }
 
 func (c *client) execute(ctx context.Context, tr *trade) error {
-	body, err := json.Marshal(map[string][]order.LineInput{"items": {{SKU: c.sku, Quantity: 1}}})
+	sku := tr.SKU
+	if sku == "" {
+		sku = c.sku
+	}
+	body, err := json.Marshal(map[string][]order.LineInput{"items": {{SKU: sku, Quantity: 1}}})
 	if err != nil {
 		return err
 	}

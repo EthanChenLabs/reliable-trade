@@ -32,6 +32,7 @@ type attempt struct {
 type trade struct {
 	Key       string        `json:"key"`
 	Phase     string        `json:"phase"`
+	SKU       string        `json:"sku,omitempty"`
 	Started   time.Time     `json:"started"`
 	Elapsed   time.Duration `json:"elapsed_ns"`
 	Want      string        `json:"want"`
@@ -84,19 +85,20 @@ func runLoad(ctx context.Context, args []string) error {
 	runID := fs.String("run-id", "", "unique run ID, 4–32 lowercase letters, digits and hyphens")
 	file := fs.String("journal", "", "new JSONL journal path")
 	phaseFile := fs.String("phase-file", "", "optional file containing the current phase name")
-	sku := fs.String("sku", "", "fixture SKU")
+	sku := fs.String("sku", "", "fixture SKU (comma-separated list for multi-SKU round-robin)")
 	tenant := fs.String("tenant", "", "fixture tenant code")
 	email := fs.String("email", "load@example.test", "fixture user email")
-	rate := fs.Int("rate", 2, "scheduled trades per second (1–100)")
+	rate := fs.Int("rate", 2, "scheduled trades per second (1–500)")
 	duration := fs.Duration("duration", 2*time.Minute, "scheduling duration (1s–1h)")
-	inflight := fs.Int("inflight", 8, "max concurrent trades (1–100)")
+	inflight := fs.Int("inflight", 8, "max concurrent trades (1–200)")
 	cancelEvery := fs.Int("cancel-every", 5, "cancel every Nth order before payment; 0 disables cancels")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || !runPattern.MatchString(*runID) || *file == "" || *tenant == "" || *sku == "" ||
-		*rate < 1 || *rate > 100 || *duration < time.Second || *duration > time.Hour ||
-		*inflight < 1 || *inflight > 100 || *cancelEvery < 0 {
+	skus, skuErr := parseSKUs(*sku)
+	if fs.NArg() != 0 || !runPattern.MatchString(*runID) || *file == "" || *tenant == "" || skuErr != nil ||
+		*rate < 1 || *rate > 500 || *duration < time.Second || *duration > time.Hour ||
+		*inflight < 1 || *inflight > 200 || *cancelEvery < 0 {
 		return errors.New("invalid run flags (run -h for usage)")
 	}
 	u, err := url.Parse(*base)
@@ -109,10 +111,17 @@ func runLoad(ctx context.Context, args []string) error {
 		return errors.New("set LOAD_PASSWORD and the lab RT_PAYMENT_MOCK_SECRET")
 	}
 
+	poolSize := max(*inflight, 32)
+	transport := &http.Transport{
+		MaxIdleConns:        poolSize,
+		MaxIdleConnsPerHost: poolSize,
+		IdleConnTimeout:     60 * time.Second,
+	}
 	c := client{
-		base: strings.TrimRight(*base, "/"), sku: *sku, mockSecret: mockSecret,
+		base: strings.TrimRight(*base, "/"), sku: skus[0], mockSecret: mockSecret,
 		http: &http.Client{
 			Timeout:       4 * time.Second,
+			Transport:     transport,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
@@ -178,7 +187,13 @@ schedule:
 				break
 			}
 		}
-		tr := trade{Key: fmt.Sprintf("%s-%06d", *runID, index), Phase: phase, Started: time.Now().UTC(), Want: "PAID"}
+		tr := trade{
+			Key:     fmt.Sprintf("%s-%06d", *runID, index),
+			Phase:   phase,
+			SKU:     skus[(index-1)%len(skus)],
+			Started: time.Now().UTC(),
+			Want:    "PAID",
+		}
 		if *cancelEvery > 0 && index%*cancelEvery == 0 {
 			tr.Want = "CANCELLED"
 		}
@@ -241,7 +256,10 @@ type statistics struct {
 	Total      int     `json:"total"`
 	Successful int     `json:"successful"`
 	SuccessPct float64 `json:"success_pct"`
+	P50MS      float64 `json:"p50_ms"`
+	P95MS      float64 `json:"p95_ms"`
 	P99MS      float64 `json:"p99_ms"`
+	MaxMS      float64 `json:"max_ms"`
 	samples    []time.Duration
 }
 
@@ -257,27 +275,72 @@ func (s *statistics) finish() {
 	if s.Total > 0 {
 		s.SuccessPct = 100 * float64(s.Successful) / float64(s.Total)
 		sort.Slice(s.samples, func(i, j int) bool { return s.samples[i] < s.samples[j] })
-		s.P99MS = float64(s.samples[(99*s.Total+99)/100-1]) / float64(time.Millisecond)
+		pct := func(p int) float64 {
+			idx := (p*s.Total+99)/100 - 1
+			if idx < 0 {
+				idx = 0
+			}
+			return float64(s.samples[idx]) / float64(time.Millisecond)
+		}
+		s.P50MS = pct(50)
+		s.P95MS = pct(95)
+		s.P99MS = pct(99)
+		s.MaxMS = float64(s.samples[s.Total-1]) / float64(time.Millisecond)
 	}
 }
 
 type phaseMetrics struct {
-	OrdersCreated int        `json:"orders_acknowledged"`
-	Paid          int        `json:"paid"`
-	Cancelled     int        `json:"cancelled"`
-	Trades        statistics `json:"trades"`
-	HTTP          statistics `json:"http_attempts"`
-	First         statistics `json:"first_http_attempts"`
+	OrdersCreated int            `json:"orders_acknowledged"`
+	Paid          int            `json:"paid"`
+	Cancelled     int            `json:"cancelled"`
+	DurationSec   float64        `json:"duration_sec"`
+	AchievedTPS   float64        `json:"achieved_tps"`
+	HTTPStatuses  map[string]int `json:"http_statuses,omitempty"`
+	Trades        statistics     `json:"trades"`
+	HTTP          statistics     `json:"http_attempts"`
+	First         statistics     `json:"first_http_attempts"`
+	firstStart    time.Time
+	lastEnd       time.Time
+}
+
+func (m *phaseMetrics) observeWindow(started time.Time, elapsed time.Duration) {
+	if started.IsZero() {
+		return
+	}
+	end := started.Add(elapsed)
+	if m.firstStart.IsZero() || started.Before(m.firstStart) {
+		m.firstStart = started
+	}
+	if m.lastEnd.IsZero() || end.After(m.lastEnd) {
+		m.lastEnd = end
+	}
+}
+
+func parseSKUs(raw string) ([]string, error) {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		s := strings.TrimSpace(p)
+		if s == "" {
+			return nil, errors.New("empty sku")
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("sku required")
+	}
+	return out, nil
 }
 
 func summarize(out io.Writer, rows []trade) error {
-	overall := new(phaseMetrics)
+	overall := &phaseMetrics{HTTPStatuses: map[string]int{}}
 	phases := make(map[string]*phaseMetrics)
 	for _, tr := range rows {
 		if phases[tr.Phase] == nil {
-			phases[tr.Phase] = new(phaseMetrics)
+			phases[tr.Phase] = &phaseMetrics{HTTPStatuses: map[string]int{}}
 		}
 		for _, m := range []*phaseMetrics{overall, phases[tr.Phase]} {
+			m.observeWindow(tr.Started, tr.Elapsed)
 			if tr.OrderNo != "" {
 				m.OrdersCreated++
 			}
@@ -291,6 +354,7 @@ func summarize(out io.Writer, rows []trade) error {
 			seen := make(map[string]bool)
 			for _, a := range tr.Attempts {
 				ok := a.Status >= 200 && a.Status < 300
+				m.HTTPStatuses[fmt.Sprintf("%d", a.Status)]++
 				m.HTTP.add(ok, a.Elapsed)
 				if !seen[a.Operation] {
 					m.First.add(ok, a.Elapsed)
@@ -299,7 +363,17 @@ func summarize(out io.Writer, rows []trade) error {
 			}
 		}
 	}
-	finish := func(m *phaseMetrics) { m.Trades.finish(); m.HTTP.finish(); m.First.finish() }
+	finish := func(m *phaseMetrics) {
+		m.Trades.finish()
+		m.HTTP.finish()
+		m.First.finish()
+		if !m.firstStart.IsZero() && m.lastEnd.After(m.firstStart) {
+			m.DurationSec = m.lastEnd.Sub(m.firstStart).Seconds()
+			if m.DurationSec > 0 {
+				m.AchievedTPS = float64(m.Trades.Successful) / m.DurationSec
+			}
+		}
+	}
 	finish(overall)
 	for _, m := range phases {
 		finish(m)
