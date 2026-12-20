@@ -1,5 +1,7 @@
 # reliable-trade
 
+**简体中文** | [English](README.en.md)
+
 一个用 Go 和 Kubernetes 演练交易可靠性的 V0.x 实验项目。它用模拟电商订单贯穿下单、预占库存、支付、取消、超时关单和退款，再用对账核对订单、支付、库存与状态日志。部署演练覆盖持续交易下的滚动升级、双版本灰度、指标驱动的自动中止和回滚。
 
 适合在本地学习事务边界、幂等、租户隔离和发布验证。所有交易均使用虚构数据与模拟支付渠道。当前范围和验证条件见[已知限制](#已知限制)。
@@ -45,7 +47,7 @@ flowchart LR
     rollback --> audit
 ```
 
-包含代码或配置变更的 PR 会构建和扫描镜像。此类改动推送到 `main` 后按完整 Git SHA 发布镜像，`v0.2.x` 和 `v0.3.x` 标签按原版本号发布。可用发布任务 Summary 中的镜像摘要固定部署版本，用 `/healthz` 或 worker 启动日志核对版本。发布后对账会核验已提交交易，回滚时保留数据库迁移。见 [CI 工作流](.github/workflows/ci.yml)、[升级与回滚手册](docs/runbooks/rollback.md)和[自动灰度演练](docs/reports/2026-12-13-argo-canary-abort.md)。
+包含代码或配置变更的 PR 会构建和扫描镜像。此类改动推送到 `main` 后按完整 Git SHA 发布镜像，`v0.2.x`–`v0.9.x` 标签按原版本号发布。可用发布任务 Summary 中的镜像摘要固定部署版本，用 `/healthz` 或 worker 启动日志核对版本。发布后对账会核验已提交交易，回滚时保留数据库迁移。见 [CI 工作流](.github/workflows/ci.yml)、[升级与回滚手册](docs/runbooks/rollback.md)和[自动灰度演练](docs/reports/2026-12-13-argo-canary-abort.md)。
 
 ## 快速开始
 
@@ -132,7 +134,7 @@ kubectl -n kube-system port-forward service/traefik 18080:80
 
 - 业务与设计：[状态机](docs/architecture/state-machines.md)、[数据模型与 ER 图](docs/architecture/data-model.md)、[对账规则](docs/architecture/reconciliation.md)、[架构决策](docs/adr/README.md)
 - 实验操作：[本地开发与交易联调](docs/runbooks/local-development.md)、[K3s 部署](deploy/k8s/README.md)、[故障分诊与恢复总览](docs/runbooks/incident-recovery.md)、[MySQL 备份与 Binlog PITR](docs/runbooks/mysql-backup-pitr.md)、[Redis 降级与故障恢复](docs/runbooks/redis-recovery.md)、[Outbox 与 RabbitMQ 死信重放](docs/runbooks/outbox-mq.md)、[持续下单负载客户端](tests/load/README.md)
-- 项目进度：[V0.3 里程碑](https://github.com/EthanChenLabs/reliable-trade/milestone/2)、[v0.3.0 发布说明](docs/releases/v0.3.0.md)、[路线图](docs/reliable-trade-plan.md)、[更新日志](CHANGELOG.md)
+- 项目进度：[v0.5.0 发布说明](docs/releases/v0.5.0.md)、[v0.3.0 发布说明](docs/releases/v0.3.0.md)、[路线图](docs/reliable-trade-plan.md)、[更新日志](CHANGELOG.md)
 - 参与方式：[贡献指南](CONTRIBUTING.md)。从最新 `main` 创建分支，完成测试后通过 PR 提交。
 
 本项目采用 [MIT 许可证](LICENSE)。

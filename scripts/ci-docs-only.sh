@@ -17,7 +17,7 @@ fi
 
 while IFS= read -r -d '' path; do
   case "$path" in
-    README.md|CHANGELOG.md|CONTRIBUTING.md|SECURITY.md|docs/*.md|deploy/k8s/README.md|tests/load/README.md|tests/load/drill-results.md) ;;
+    README.md|README.en.md|CHANGELOG.md|CONTRIBUTING.md|SECURITY.md|docs/*.md|deploy/k8s/README.md|tests/load/README.md|tests/load/drill-results.md) ;;
     *) echo false; exit 0 ;;
   esac
 done < "$paths"
