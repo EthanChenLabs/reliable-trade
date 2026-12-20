@@ -47,6 +47,11 @@ type Conn struct {
 	lastErr error         // 最近一次断线或重连失败的原因
 	pubCh   *amqp.Channel // Publish 复用的 channel
 
+	confirmMu      sync.Mutex
+	confirmCh      *amqp.Channel
+	confirmNotify  <-chan amqp.Confirmation
+	confirmClosing <-chan *amqp.Error
+
 	reconnects atomic.Uint64 // 断线后重连成功的次数（指标用）
 
 	closing   chan struct{}
@@ -170,20 +175,34 @@ func backoff(attempt int, minGap, maxGap time.Duration) time.Duration {
 
 func (c *Conn) setUp(conn *amqp.Connection) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.conn = conn
 	c.lastErr = nil
 	c.pubCh = nil
 	close(c.ready)
+	c.mu.Unlock()
+	c.resetConfirmChannel()
 }
 
 func (c *Conn) setDown(reason error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.conn = nil
 	c.lastErr = reason
 	c.pubCh = nil
 	c.ready = make(chan struct{})
+	c.mu.Unlock()
+	c.resetConfirmChannel()
+}
+
+func (c *Conn) resetConfirmChannel() {
+	c.confirmMu.Lock()
+	ch := c.confirmCh
+	c.confirmCh = nil
+	c.confirmNotify = nil
+	c.confirmClosing = nil
+	c.confirmMu.Unlock()
+	if ch != nil {
+		_ = ch.Close()
+	}
 }
 
 // current 返回当前可用连接；断线中返回带原因的错误。
@@ -366,6 +385,70 @@ func (c *Conn) Publish(ctx context.Context, exchange, key string, msg amqp.Publi
 		return fmt.Errorf("publish: %w", err)
 	}
 	return nil
+}
+
+// PublishConfirm 在开启 publisher confirm 的专用 channel 上发布消息，并等待 broker 确认。
+// 任一发布失败、broker Nack、channel 关闭或超时都会返回错误并重置 confirm channel，
+// 由调用方（如 Outbox Relay）按退避重试。
+func (c *Conn) PublishConfirm(ctx context.Context, exchange, key string, msg amqp.Publishing) error {
+	conn, err := c.current()
+	if err != nil {
+		return err
+	}
+	c.confirmMu.Lock()
+	defer c.confirmMu.Unlock()
+
+	if c.confirmCh == nil || c.confirmCh.IsClosed() {
+		ch, err := conn.Channel()
+		if err != nil {
+			return fmt.Errorf("open confirm channel: %w", err)
+		}
+		if err := ch.Confirm(false); err != nil {
+			_ = ch.Close()
+			return fmt.Errorf("enable publisher confirm: %w", err)
+		}
+		c.confirmCh = ch
+		c.confirmNotify = ch.NotifyPublish(make(chan amqp.Confirmation, 1))
+		c.confirmClosing = ch.NotifyClose(make(chan *amqp.Error, 1))
+	}
+
+	dropCh := func() {
+		if c.confirmCh != nil {
+			_ = c.confirmCh.Close()
+			c.confirmCh = nil
+			c.confirmNotify = nil
+			c.confirmClosing = nil
+		}
+	}
+
+	if err := c.confirmCh.PublishWithContext(ctx, exchange, key, false, false, msg); err != nil {
+		dropCh()
+		return fmt.Errorf("publish confirm: %w", err)
+	}
+	select {
+	case conf, ok := <-c.confirmNotify:
+		if !ok {
+			dropCh()
+			return errors.New("publish confirm channel closed before confirmation")
+		}
+		if !conf.Ack {
+			dropCh()
+			return errors.New("publish nacked by broker")
+		}
+		return nil
+	case amqpErr := <-c.confirmClosing:
+		dropCh()
+		if amqpErr != nil {
+			return fmt.Errorf("publish confirm channel closed: %w", amqpErr)
+		}
+		return errors.New("publish confirm channel closed")
+	case <-ctx.Done():
+		dropCh()
+		return fmt.Errorf("wait publish confirm: %w", ctx.Err())
+	case <-c.closing:
+		dropCh()
+		return ErrClosed
+	}
 }
 
 // Close 停止重连并关闭连接。可重复调用。

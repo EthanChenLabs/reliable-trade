@@ -27,6 +27,9 @@ func TestHandlerExportsVersionLabel(t *testing.T) {
 	HTTPRequests.WithLabelValues("GET", "/x", "200").Inc()
 	RedisOperations.WithLabelValues("inventory_stock", "fallback").Inc()
 	RedisFallbacks.WithLabelValues("inventory_stock", "circuit_open").Inc()
+	OutboxPublished.WithLabelValues("order.paid", "ok").Inc()
+	OutboxPending.Set(4)
+	MQConsumed.WithLabelValues("order.notifier", "order.paid", "applied").Inc()
 
 	w := httptest.NewRecorder()
 	r.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -42,6 +45,9 @@ func TestHandlerExportsVersionLabel(t *testing.T) {
 		`rt_redis_recoveries_total{component="server",version="v9.9.9"} 1`,
 		`rt_redis_operations_total{component="server",feature="inventory_stock",result="fallback",version="v9.9.9"}`,
 		`rt_redis_fallback_total{component="server",feature="inventory_stock",reason="circuit_open",version="v9.9.9"}`,
+		`rt_outbox_published_total{component="server",event_type="order.paid",result="ok",version="v9.9.9"}`,
+		`rt_outbox_pending{component="server",version="v9.9.9"} 4`,
+		`rt_mq_consumed_total{component="server",consumer="order.notifier",event_type="order.paid",result="applied",version="v9.9.9"}`,
 		"go_goroutines ",
 	} {
 		if !strings.Contains(out, want) {

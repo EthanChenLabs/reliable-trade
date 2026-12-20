@@ -196,3 +196,10 @@ groups:
         annotations:
           summary: "Redis 处于降级态：{{ $labels.pod }}"
           description: "缓存与认证分布式限流已自动降级回源 MySQL / 单实例本地限流，核心交易未中断。见 docs/runbooks/redis-recovery.md。"
+      - alert: RTMQDeadLetters
+        expr: sum by (consumer, event_type) (increase(rt_mq_consumed_total{result="dlq"}[5m])) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "消费者 {{ $labels.consumer }} 出现死信消息（{{ $labels.event_type }}）"
+          description: "存在不兼容版本、畸形报文或重试耗尽的消息被隔离至 DLQ，请排查后使用 devtool mq-replay 重放。见 docs/runbooks/outbox-mq.md。"

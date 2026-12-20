@@ -142,6 +142,44 @@ func TestChannelWaitsForReconnect(t *testing.T) {
 	_ = ch.Close()
 }
 
+func TestPublishConfirmAfterBrokerOutage(t *testing.T) {
+	brokerURL := testURL(t)
+	p := newFaultProxy(t, brokerURL)
+	c, err := Dial(config.RabbitMQConfig{URL: p.url, ReconnectMin: 50 * time.Millisecond, ReconnectMax: 200 * time.Millisecond},
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+
+	ctx := context.Background()
+	queue := "rt-test-confirm-" + time.Now().Format("150405.000000000")
+	ch, err := c.Channel(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ch.QueueDeclare(queue, false, true, false, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = ch.Close()
+
+	if err := c.PublishConfirm(ctx, "", queue, amqp.Publishing{Body: []byte("confirmed-1")}); err != nil {
+		t.Fatalf("PublishConfirm initial: %v", err)
+	}
+
+	p.cut()
+	waitFor(t, 5*time.Second, "ping fails while cut", func() bool { return c.Ping(ctx) != nil })
+	if err := c.PublishConfirm(ctx, "", queue, amqp.Publishing{Body: []byte("should-fail")}); err == nil {
+		t.Fatal("PublishConfirm should fail while broker is down")
+	}
+
+	p.restore()
+	waitFor(t, 10*time.Second, "ping recovers", func() bool { return c.Ping(ctx) == nil })
+	if err := c.PublishConfirm(ctx, "", queue, amqp.Publishing{Body: []byte("confirmed-2")}); err != nil {
+		t.Fatalf("PublishConfirm after restore: %v", err)
+	}
+}
+
 func publishUntilReceived(t *testing.T, c *Conn, queue, body string, got <-chan string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)

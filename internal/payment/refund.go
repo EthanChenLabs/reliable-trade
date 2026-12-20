@@ -11,6 +11,7 @@ import (
 	"github.com/EthanChenLabs/reliable-trade/internal/order"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/database"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/idempotency"
+	"github.com/EthanChenLabs/reliable-trade/internal/platform/outbox"
 	"github.com/EthanChenLabs/reliable-trade/internal/platform/tenant"
 )
 
@@ -68,7 +69,25 @@ func (s *Service) RequestRefund(ctx context.Context, db *gorm.DB, uid uint64, no
 		if database.IsDuplicateKey(err) {
 			return idempotency.ErrKeyReused
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return outbox.Write(ctx, tx, outbox.WriteInput{
+			TenantID:      r.TenantID,
+			EventID:       "evt_refund_req_" + r.RefundNo,
+			EventType:     outbox.EventRefundRequested,
+			SchemaVersion: outbox.SchemaV1,
+			AggregateType: "refund",
+			AggregateID:   r.RefundNo,
+			Payload: outbox.RefundRequestedPayload{
+				RefundID:  r.ID,
+				RefundNo:  r.RefundNo,
+				OrderID:   r.OrderID,
+				PaymentID: r.PaymentID,
+				Amount:    r.Amount,
+				Reason:    r.Reason,
+			},
+		})
 	})
 	if err != nil {
 		return RefundView{}, false, err

@@ -107,12 +107,31 @@ var (
 		Namespace: Namespace, Subsystem: "redis", Name: "fallback_total",
 		Help: "Redis 不可用或熔断打开时走本地 / MySQL 降级路径的次数。",
 	}, []string{"feature", "reason"})
+
+	// OutboxPublished 记录 Outbox 中继向 RabbitMQ 发布事件的结果。result：ok / error。
+	OutboxPublished = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: Namespace, Subsystem: "outbox", Name: "published_total",
+		Help: "Outbox 中继发布业务事件的结果，按 event_type 与 result。",
+	}, []string{"event_type", "result"})
+
+	// OutboxPending 记录当前待发布的 Outbox 事件积压数。
+	OutboxPending = prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: Namespace, Subsystem: "outbox", Name: "pending",
+		Help: "当前处于 PENDING 状态等待发布的 Outbox 事件数。",
+	})
+
+	// MQConsumed 记录 RabbitMQ 业务消费者处理结果。result：applied / duplicate / retry / dlq。
+	MQConsumed = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: Namespace, Subsystem: "mq", Name: "consumed_total",
+		Help: "RabbitMQ 业务消息消费结果，按 consumer、event_type 与 result。",
+	}, []string{"consumer", "event_type", "result"})
 )
 
 var all = []prometheus.Collector{
 	HTTPRequests, HTTPDuration, HTTPInFlight,
 	OrderCreate, PaymentCallbacks, OrderExpiryClosed, OrderExpiryFailures, OrderExpiryBacklog, RefundExecutions,
 	DBLockConflicts, DBUnavailable, RedisOperations, RedisFallbacks,
+	OutboxPublished, OutboxPending, MQConsumed,
 }
 
 // MQState 是 RabbitMQ 连接状态的来源（*mq.Conn 实现）。
